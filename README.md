@@ -9,13 +9,13 @@
 
 # fast-artifact
 
-Drop-in replacements for `actions/upload-artifact` and `actions/download-artifact`: several times
-faster, smaller artifacts, and still an ordinary zip that the stock actions, `gh run download` and
-the browser read.
+Drop-in replacements for `actions/upload-artifact` and `actions/download-artifact`: two to four
+times faster, slightly smaller artifacts, and still an ordinary zip that the stock actions,
+`gh run download` and the browser read.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
-  <img src="docs/bench-light.svg" alt="Upload time, download time and artifact size for six inputs: the stock actions at their defaults and at their two speed settings, against fast-artifact. fast-artifact uploads in 3 to 7 seconds where the stock defaults take 5 to 36, downloads in 5 to 8 where they take 16 to 87, and its artifacts are smaller than the stock defaults make on every input." width="900">
+  <img src="docs/bench-light.svg" alt="Upload time, download time and artifact size for three kinds of artifact, the stock actions against fast-artifact. Test diagnostics: upload 7 s against 2, download 20 s against 5. Packages and release files: upload 4 s against 2, download 10 s against 5. Build output: upload 10 s against 3, download 11 s against 5. fast-artifact's artifacts are 0.1% to 1.0% smaller." width="900">
 </picture>
 
 ```diff
