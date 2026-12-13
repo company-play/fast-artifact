@@ -1,6 +1,6 @@
 name: 'fast-artifact upload'
 description: 'Upload a build artifact like actions/upload-artifact, compressed on every core'
-author: 'springdotnew'
+author: 'Play'
 inputs:
   name:
     description: 'Artifact name. If the `archive` input is `false`, the name of the file uploaded will be the artifact name.'

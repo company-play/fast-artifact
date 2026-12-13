@@ -6,7 +6,7 @@ members = ["crates/*"]
 version = "1.0.0"
 edition = "2024"
 license = "MIT"
-repository = "https://github.com/springdotnew/fast-artifact"
+repository = "https://github.com/company-play/fast-artifact"
 
 [workspace.dependencies]
 base64 = "0.22"
