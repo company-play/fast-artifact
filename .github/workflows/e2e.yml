@@ -1,8 +1,8 @@
-# Uploads and downloads the same inputs with the stock actions and with fast-artifact in one job,
-# against GitHub itself: the stock actions at their defaults and at their two speed settings, each
-# option downloading what it uploaded, and each side reading the other's artifacts. Every download
-# must give its source back; the step times are the comparison. The inputs are the benchmark's
-# (bench/README.md). Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
+# Uploads and downloads three kinds of artifact with the stock actions and with fast-artifact in
+# one job, against GitHub itself: test diagnostics, packages and release files, and build output.
+# Each side downloads its own artifact and the other's; every download must give its source back.
+# The step times are the comparison. The inputs are the benchmark's (bench/README.md).
+# Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
 name: e2e
 on:
   workflow_dispatch:
@@ -16,7 +16,7 @@ permissions:
 jobs:
   e2e:
     runs-on: ${{ inputs.runner }}
-    timeout-minutes: 60
+    timeout-minutes: 30
     env:
       FAST_ARTIFACT_BIN: ${{ github.workspace }}/target/release/fast-artifact
     steps:
@@ -30,79 +30,34 @@ jobs:
           "$FAST_ARTIFACT_BIN" --version; nproc
           target/release/fast-artifact-bench launchers
       - name: inputs
-        run: target/release/fast-artifact-bench inputs --work bench-work --only node-modules,one-tar,build-outputs,playwright,log,random
+        run: target/release/fast-artifact-bench inputs --work bench-work --only diagnostics,packages,build-output
 
-      - { name: stock upload tree, uses: actions/upload-artifact@v7, with: { name: "stock-tree", path: bench-work/inputs/node-modules, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload tree, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-tree", path: bench-work/inputs/node-modules, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload tree, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-tree", path: bench-work/inputs/node-modules, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload tree, uses: ./upload, with: { name: "ours-tree", path: bench-work/inputs/node-modules, include-hidden-files: true } }
-      - { name: stock upload big, uses: actions/upload-artifact@v7, with: { name: "stock-big", path: bench-work/inputs/one-tar, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload big, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-big", path: bench-work/inputs/one-tar, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload big, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-big", path: bench-work/inputs/one-tar, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload big, uses: ./upload, with: { name: "ours-big", path: bench-work/inputs/one-tar, include-hidden-files: true } }
-      - { name: stock upload rust, uses: actions/upload-artifact@v7, with: { name: "stock-rust", path: bench-work/inputs/build-outputs, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload rust, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-rust", path: bench-work/inputs/build-outputs, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload rust, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-rust", path: bench-work/inputs/build-outputs, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload rust, uses: ./upload, with: { name: "ours-rust", path: bench-work/inputs/build-outputs, include-hidden-files: true } }
-      - { name: stock upload playwright, uses: actions/upload-artifact@v7, with: { name: "stock-playwright", path: bench-work/inputs/playwright, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload playwright, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-playwright", path: bench-work/inputs/playwright, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload playwright, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-playwright", path: bench-work/inputs/playwright, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload playwright, uses: ./upload, with: { name: "ours-playwright", path: bench-work/inputs/playwright, include-hidden-files: true } }
-      - { name: stock upload logs, uses: actions/upload-artifact@v7, with: { name: "stock-logs", path: bench-work/inputs/log, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload logs, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-logs", path: bench-work/inputs/log, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload logs, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-logs", path: bench-work/inputs/log, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload logs, uses: ./upload, with: { name: "ours-logs", path: bench-work/inputs/log, include-hidden-files: true } }
-      - { name: stock upload random, uses: actions/upload-artifact@v7, with: { name: "stock-random", path: bench-work/inputs/random, include-hidden-files: true } }
-      - { name: stock level 1 x32 upload random, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock1-random", path: bench-work/inputs/random, include-hidden-files: true, compression-level: 1 } }
-      - { name: stock level 0 x32 upload random, uses: actions/upload-artifact@v7, env: { ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY: "32" }, with: { name: "stock0-random", path: bench-work/inputs/random, include-hidden-files: true, compression-level: 0 } }
-      - { name: ours upload random, uses: ./upload, with: { name: "ours-random", path: bench-work/inputs/random, include-hidden-files: true } }
+      - { name: stock upload diagnostics, uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
+      - { name: ours upload diagnostics, uses: ./upload, with: { name: "ours-diagnostics", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
+      - { name: stock upload packages, uses: actions/upload-artifact@v7, with: { name: "stock-packages", path: bench-work/inputs/packages, include-hidden-files: true } }
+      - { name: ours upload packages, uses: ./upload, with: { name: "ours-packages", path: bench-work/inputs/packages, include-hidden-files: true } }
+      - { name: stock upload build, uses: actions/upload-artifact@v7, with: { name: "stock-build", path: bench-work/inputs/build-output, include-hidden-files: true } }
+      - { name: ours upload build, uses: ./upload, with: { name: "ours-build", path: bench-work/inputs/build-output, include-hidden-files: true } }
 
-      - { name: stock download of stock tree, uses: actions/download-artifact@v8, with: { name: "stock-tree", path: out/ss/tree } }
-      - { name: stock download of stock1 tree, uses: actions/download-artifact@v8, with: { name: "stock1-tree", path: out/s1/tree } }
-      - { name: stock download of stock0 tree, uses: actions/download-artifact@v8, with: { name: "stock0-tree", path: out/s0/tree } }
-      - { name: ours download of ours tree, uses: ./download, with: { name: "ours-tree", path: out/oo/tree } }
-      - { name: ours download of stock tree, uses: ./download, with: { name: "stock-tree", path: out/os/tree } }
-      - { name: stock download of ours tree, uses: actions/download-artifact@v8, with: { name: "ours-tree", path: out/so/tree } }
-      - { name: stock download of stock big, uses: actions/download-artifact@v8, with: { name: "stock-big", path: out/ss/big } }
-      - { name: stock download of stock1 big, uses: actions/download-artifact@v8, with: { name: "stock1-big", path: out/s1/big } }
-      - { name: stock download of stock0 big, uses: actions/download-artifact@v8, with: { name: "stock0-big", path: out/s0/big } }
-      - { name: ours download of ours big, uses: ./download, with: { name: "ours-big", path: out/oo/big } }
-      - { name: ours download of stock big, uses: ./download, with: { name: "stock-big", path: out/os/big } }
-      - { name: stock download of ours big, uses: actions/download-artifact@v8, with: { name: "ours-big", path: out/so/big } }
-      - { name: stock download of stock rust, uses: actions/download-artifact@v8, with: { name: "stock-rust", path: out/ss/rust } }
-      - { name: stock download of stock1 rust, uses: actions/download-artifact@v8, with: { name: "stock1-rust", path: out/s1/rust } }
-      - { name: stock download of stock0 rust, uses: actions/download-artifact@v8, with: { name: "stock0-rust", path: out/s0/rust } }
-      - { name: ours download of ours rust, uses: ./download, with: { name: "ours-rust", path: out/oo/rust } }
-      - { name: ours download of stock rust, uses: ./download, with: { name: "stock-rust", path: out/os/rust } }
-      - { name: stock download of ours rust, uses: actions/download-artifact@v8, with: { name: "ours-rust", path: out/so/rust } }
-      - { name: stock download of stock playwright, uses: actions/download-artifact@v8, with: { name: "stock-playwright", path: out/ss/playwright } }
-      - { name: stock download of stock1 playwright, uses: actions/download-artifact@v8, with: { name: "stock1-playwright", path: out/s1/playwright } }
-      - { name: stock download of stock0 playwright, uses: actions/download-artifact@v8, with: { name: "stock0-playwright", path: out/s0/playwright } }
-      - { name: ours download of ours playwright, uses: ./download, with: { name: "ours-playwright", path: out/oo/playwright } }
-      - { name: ours download of stock playwright, uses: ./download, with: { name: "stock-playwright", path: out/os/playwright } }
-      - { name: stock download of ours playwright, uses: actions/download-artifact@v8, with: { name: "ours-playwright", path: out/so/playwright } }
-      - { name: stock download of stock logs, uses: actions/download-artifact@v8, with: { name: "stock-logs", path: out/ss/logs } }
-      - { name: stock download of stock1 logs, uses: actions/download-artifact@v8, with: { name: "stock1-logs", path: out/s1/logs } }
-      - { name: stock download of stock0 logs, uses: actions/download-artifact@v8, with: { name: "stock0-logs", path: out/s0/logs } }
-      - { name: ours download of ours logs, uses: ./download, with: { name: "ours-logs", path: out/oo/logs } }
-      - { name: ours download of stock logs, uses: ./download, with: { name: "stock-logs", path: out/os/logs } }
-      - { name: stock download of ours logs, uses: actions/download-artifact@v8, with: { name: "ours-logs", path: out/so/logs } }
-      - { name: stock download of stock random, uses: actions/download-artifact@v8, with: { name: "stock-random", path: out/ss/random } }
-      - { name: stock download of stock1 random, uses: actions/download-artifact@v8, with: { name: "stock1-random", path: out/s1/random } }
-      - { name: stock download of stock0 random, uses: actions/download-artifact@v8, with: { name: "stock0-random", path: out/s0/random } }
-      - { name: ours download of ours random, uses: ./download, with: { name: "ours-random", path: out/oo/random } }
-      - { name: ours download of stock random, uses: ./download, with: { name: "stock-random", path: out/os/random } }
-      - { name: stock download of ours random, uses: actions/download-artifact@v8, with: { name: "ours-random", path: out/so/random } }
+      - { name: stock download of stock diagnostics, uses: actions/download-artifact@v8, with: { name: "stock-diagnostics", path: out/ss/diagnostics } }
+      - { name: ours download of ours diagnostics, uses: ./download, with: { name: "ours-diagnostics", path: out/oo/diagnostics } }
+      - { name: ours download of stock diagnostics, uses: ./download, with: { name: "stock-diagnostics", path: out/os/diagnostics } }
+      - { name: stock download of ours diagnostics, uses: actions/download-artifact@v8, with: { name: "ours-diagnostics", path: out/so/diagnostics } }
+      - { name: stock download of stock packages, uses: actions/download-artifact@v8, with: { name: "stock-packages", path: out/ss/packages } }
+      - { name: ours download of ours packages, uses: ./download, with: { name: "ours-packages", path: out/oo/packages } }
+      - { name: ours download of stock packages, uses: ./download, with: { name: "stock-packages", path: out/os/packages } }
+      - { name: stock download of ours packages, uses: actions/download-artifact@v8, with: { name: "ours-packages", path: out/so/packages } }
+      - { name: stock download of stock build, uses: actions/download-artifact@v8, with: { name: "stock-build", path: out/ss/build } }
+      - { name: ours download of ours build, uses: ./download, with: { name: "ours-build", path: out/oo/build } }
+      - { name: ours download of stock build, uses: ./download, with: { name: "stock-build", path: out/os/build } }
+      - { name: stock download of ours build, uses: actions/download-artifact@v8, with: { name: "ours-build", path: out/so/build } }
 
       - name: every pairing gives the source back
         run: |
-          target/release/fast-artifact-bench compare bench-work/inputs/node-modules out/ss/tree out/os/tree out/so/tree out/s1/tree out/s0/tree out/oo/tree
-          target/release/fast-artifact-bench compare bench-work/inputs/one-tar out/ss/big out/os/big out/so/big out/s1/big out/s0/big out/oo/big
-          target/release/fast-artifact-bench compare bench-work/inputs/build-outputs out/ss/rust out/os/rust out/so/rust out/s1/rust out/s0/rust out/oo/rust
-          target/release/fast-artifact-bench compare bench-work/inputs/playwright out/ss/playwright out/os/playwright out/so/playwright out/s1/playwright out/s0/playwright out/oo/playwright
-          target/release/fast-artifact-bench compare bench-work/inputs/log out/ss/logs out/os/logs out/so/logs out/s1/logs out/s0/logs out/oo/logs
-          target/release/fast-artifact-bench compare bench-work/inputs/random out/ss/random out/os/random out/so/random out/s1/random out/s0/random out/oo/random
-          du -sb bench-work/inputs/* | sed "s/^/INPUT /"; for d in bench-work/inputs/*; do echo "FILES $d $(find -L "$d" -type f | wc -l)"; done
+          target/release/fast-artifact-bench compare bench-work/inputs/diagnostics out/ss/diagnostics out/oo/diagnostics out/os/diagnostics out/so/diagnostics
+          target/release/fast-artifact-bench compare bench-work/inputs/packages out/ss/packages out/oo/packages out/os/packages out/so/packages
+          target/release/fast-artifact-bench compare bench-work/inputs/build-output out/ss/build out/oo/build out/os/build out/so/build
+          for d in bench-work/inputs/diagnostics bench-work/inputs/packages bench-work/inputs/build-output; do echo "INPUT $(du -sb "$d" | cut -f1) $d"; echo "FILES $d $(find -L "$d" -type f | wc -l)"; done
       - name: artifact sizes
         if: always()
         env:
@@ -113,5 +68,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | .id' |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done

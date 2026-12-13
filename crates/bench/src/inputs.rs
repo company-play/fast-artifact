@@ -7,6 +7,9 @@
 //! | `one-tar` | `system-tree` as one tar file |
 //! | `build-outputs` | this repository's `target/release`, or a named directory |
 //! | `playwright` | the HTML report of a generated Playwright suite, traces, videos and screenshots on |
+//! | `diagnostics` | what a failed test run uploads: the `playwright` report and a 64 MiB test log |
+//! | `packages` | what a release uploads: the [`NPM_PACKAGES`] as `npm pack` writes them, and this repository's binary as a `.tar.gz` |
+//! | `build-output` | what a build uploads: the `dist` of `next` and the `lib` of `typescript` from `node-modules`, and this repository's binaries |
 //! | `log` | 512 MiB of build-log-like text from a fixed seed |
 //! | `random` | 512 MiB from a fixed-seed generator |
 //! | `file-4k` to `file-512m` | the first 4 KiB, 1, 8, 64 and 512 MiB of the tar, one file each |
@@ -23,7 +26,10 @@ use std::process::Command;
 use crate::{Error, io};
 
 /// Every input, in the order they are run.
-pub const NAMES: [&str; 12] = [
+pub const NAMES: [&str; 15] = [
+    "diagnostics",
+    "packages",
+    "build-output",
     "node-modules",
     "system-tree",
     "one-tar",
@@ -122,6 +128,18 @@ for (let n = 0; n < 24; n++) {
 /// Dependencies of [`NPM_PACKAGES`] resolve to what was published before this date, so the
 /// tree is the same every time.
 pub const NPM_BEFORE: &str = "2026-12-13";
+
+/// The size of the test log in `diagnostics`.
+pub const TEST_LOG: u64 = 64 << 20;
+
+/// The seed of the test log in `diagnostics`.
+pub const TEST_LOG_SEED: u64 = 11;
+
+/// The built directories `build-output` takes from `node-modules`, each with its name there.
+const BUILT: [(&str, &str); 2] = [("next/dist", "next"), ("typescript/lib", "typescript")];
+
+/// The binaries `build-output` and `packages` take from the build outputs' directory.
+const BINARIES: [&str; 2] = ["fast-artifact", "fast-artifact-bench"];
 
 /// The size of `log` and `random` without a cap.
 pub const BIG: u64 = 512 << 20;
@@ -256,6 +274,9 @@ impl Inputs {
             "one-tar" => self.one_tar(&partial),
             "build-outputs" => self.copy(&self.build_outputs, &partial.join("release")),
             "playwright" => self.playwright(&partial),
+            "diagnostics" => self.diagnostics(&partial),
+            "packages" => self.packages(&partial),
+            "build-output" => self.build_output(&partial),
             "log" => generate(&partial.join("build.log"), |out| write_log(out, self.cap.unwrap_or(BIG), LOG_SEED)),
             "random" => generate(&partial.join("random.bin"), |out| write_random(out, self.cap.unwrap_or(BIG), RANDOM_SEED)),
             _ => match LADDER.iter().find(|(rung, _)| *rung == name) {
@@ -327,6 +348,89 @@ impl Inputs {
         let target = into.join("playwright-report");
         fs::rename(&report, &target).map_err(io("moving", &report))?;
         fs::remove_dir_all(&project).map_err(io("removing", &project))?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    /// The full-size input `name`, for a capped copy of it or for another input made of it.
+    fn full(&self, name: &str) -> Result<Built, Error> {
+        (Self { cap: None, ..self.clone() }).get(name)
+    }
+
+    /// The binaries of [`BINARIES`] that the build outputs' directory holds.
+    fn binaries(&self) -> Vec<PathBuf> {
+        BINARIES.iter().map(|name| self.build_outputs.join(name)).filter(|path| path.is_file()).collect()
+    }
+
+    fn diagnostics(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match self.full("diagnostics")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let report = match self.full("playwright")? {
+            Built::Ready(report) => report,
+            Built::Skipped(why) => return Ok(Built::Skipped(format!("it holds the Playwright report: {why}"))),
+        };
+        let mut all = u64::MAX;
+        copy_tree(&report, into, &mut all)?;
+        let logs = into.join("logs");
+        fs::create_dir_all(&logs).map_err(io("creating", &logs))?;
+        generate(&logs.join("test.log"), |out| write_log(out, TEST_LOG, TEST_LOG_SEED))?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    fn packages(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match self.full("packages")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let binaries = self.binaries();
+        if binaries.is_empty() {
+            return Ok(Built::Skipped(format!("{} holds no built binary; build it first or name one", self.build_outputs.display())));
+        }
+        let mut pack = Command::new("npm");
+        pack.current_dir(into).args(["pack", "--silent", "--pack-destination", "."]).args(NPM_PACKAGES);
+        run(&mut pack)?;
+        let archive = into.join(format!("fast-artifact-{}.tar.gz", env!("CARGO_PKG_VERSION")));
+        let file = File::create(&archive).map_err(io("creating", &archive))?;
+        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::default()));
+        for binary in &binaries {
+            let name = binary.file_name().unwrap_or_default();
+            tar.append_path_with_name(binary, name).map_err(io("writing", &archive))?;
+        }
+        tar.into_inner().and_then(flate2::write::GzEncoder::finish).map_err(io("writing", &archive))?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    fn build_output(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match self.full("build-output")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let binaries = self.binaries();
+        if binaries.is_empty() {
+            return Ok(Built::Skipped(format!("{} holds no built binary; build it first or name one", self.build_outputs.display())));
+        }
+        let modules = match self.full("node-modules")? {
+            Built::Ready(modules) => modules.join("node_modules"),
+            Built::Skipped(why) => return Ok(Built::Skipped(format!("it takes built packages from node-modules: {why}"))),
+        };
+        let mut all = u64::MAX;
+        for (from, name) in BUILT {
+            copy_tree(&modules.join(from), &into.join("dist").join(name), &mut all)?;
+        }
+        let bin = into.join("bin");
+        fs::create_dir_all(&bin).map_err(io("creating", &bin))?;
+        for binary in &binaries {
+            let target = bin.join(binary.file_name().unwrap_or_default());
+            fs::copy(binary, &target).map_err(io("copying", &target))?;
+        }
+        drop_dangling(into)?;
         Ok(Built::Ready(into.to_path_buf()))
     }
 

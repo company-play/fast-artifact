@@ -86,6 +86,9 @@ Built under `--work` on first use and kept.
 
 | Input | What |
 |---|---|
+| `diagnostics` | What a failed test run uploads: the `playwright` report (below) and a 64 MiB test log |
+| `packages` | What a release uploads: the nine npm packages as `npm pack` writes them (`.tgz`), and this repository's binaries as a `.tar.gz` |
+| `build-output` | What a build uploads: the `dist` of `next` and the `lib` of `typescript` from `node-modules` (JavaScript, type files, source maps), and this repository's binaries |
 | `node-modules` | `npm install` of nine common packages at pinned versions, their dependencies as published before a fixed date |
 | `system-tree` | `/usr/lib` and `/usr/share` copied up to 1 GiB, links kept, dangling ones dropped; Linux only |
 | `one-tar` | The system tree as one tar file |
