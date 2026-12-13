@@ -44,38 +44,38 @@ jobs:
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload diagnostics"' }
       - { name: "stock upload diagnostics", uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload diagnostics"' }
-      - { name: "ours upload diagnostics", uses: company-play/upload-artifact@v1.0.1, with: { name: "ours-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
+      - { name: "ours upload diagnostics", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload docker-image"' }
       - { name: "stock upload docker-image", uses: actions/upload-artifact@v7, with: { name: "stock-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload docker-image"' }
-      - { name: "ours upload docker-image", uses: company-play/upload-artifact@v1.0.1, with: { name: "ours-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
+      - { name: "ours upload docker-image", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload rust-target"' }
       - { name: "stock upload rust-target", uses: actions/upload-artifact@v7, with: { name: "stock-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload rust-target"' }
-      - { name: "ours upload rust-target", uses: company-play/upload-artifact@v1.0.1, with: { name: "ours-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
+      - { name: "ours upload rust-target", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
 
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock diagnostics"' }
       - { name: "stock download of stock diagnostics", uses: actions/download-artifact@v8, with: { name: "stock-diagnostics", path: "out/ss/diagnostics" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours diagnostics"' }
-      - { name: "ours download of ours diagnostics", uses: company-play/download-artifact@v1.0.1, with: { name: "ours-diagnostics", path: "out/oo/diagnostics" } }
+      - { name: "ours download of ours diagnostics", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-diagnostics", path: "out/oo/diagnostics" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock diagnostics"' }
-      - { name: "ours download of stock diagnostics", uses: company-play/download-artifact@v1.0.1, with: { name: "stock-diagnostics", path: "out/os/diagnostics" } }
+      - { name: "ours download of stock diagnostics", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-diagnostics", path: "out/os/diagnostics" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours diagnostics"' }
       - { name: "stock download of ours diagnostics", uses: actions/download-artifact@v8, with: { name: "ours-diagnostics", path: "out/so/diagnostics" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock docker-image"' }
       - { name: "stock download of stock docker-image", uses: actions/download-artifact@v8, with: { name: "stock-docker-image", path: "out/ss/docker-image" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours docker-image"' }
-      - { name: "ours download of ours docker-image", uses: company-play/download-artifact@v1.0.1, with: { name: "ours-docker-image", path: "out/oo/docker-image" } }
+      - { name: "ours download of ours docker-image", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-docker-image", path: "out/oo/docker-image" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock docker-image"' }
-      - { name: "ours download of stock docker-image", uses: company-play/download-artifact@v1.0.1, with: { name: "stock-docker-image", path: "out/os/docker-image" } }
+      - { name: "ours download of stock docker-image", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-docker-image", path: "out/os/docker-image" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours docker-image"' }
       - { name: "stock download of ours docker-image", uses: actions/download-artifact@v8, with: { name: "ours-docker-image", path: "out/so/docker-image" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock rust-target"' }
       - { name: "stock download of stock rust-target", uses: actions/download-artifact@v8, with: { name: "stock-rust-target", path: "out/ss/rust-target" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours rust-target"' }
-      - { name: "ours download of ours rust-target", uses: company-play/download-artifact@v1.0.1, with: { name: "ours-rust-target", path: "out/oo/rust-target" } }
+      - { name: "ours download of ours rust-target", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-rust-target", path: "out/oo/rust-target" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock rust-target"' }
-      - { name: "ours download of stock rust-target", uses: company-play/download-artifact@v1.0.1, with: { name: "stock-rust-target", path: "out/os/rust-target" } }
+      - { name: "ours download of stock rust-target", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-rust-target", path: "out/os/rust-target" } }
       - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours rust-target"' }
       - { name: "stock download of ours rust-target", uses: actions/download-artifact@v8, with: { name: "ours-rust-target", path: "out/so/rust-target" } }
 
@@ -93,7 +93,7 @@ jobs:
           RUNNER_WORDS: ${{ inputs.runner-words }}
         run: target/release/fast-artifact-bench github --work bench-work --only "$INPUTS" --machine "$RUNNER_LABEL" --runner "$RUNNER_WORDS"
       - name: keep the results
-        uses: company-play/upload-artifact@v1.0.1
+        uses: company-play/upload-artifact@v1.0.0
         with:
           name: results
           path: |
