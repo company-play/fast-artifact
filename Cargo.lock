@@ -286,6 +286,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "inputs"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
