@@ -15,12 +15,6 @@ use crossbeam_channel::{Receiver, Sender, bounded, unbounded};
 use pardeflate::{Compressor, Place, crc32, crc32_join};
 use zipfmt::{Meta, Sums, Writer};
 
-/// A sample this share of its size or larger after fast compression marks data that does not compress.
-const DENSE_SHARE: (usize, usize) = (98, 100);
-const SAMPLE: usize = 4 << 10;
-/// Chunks smaller than this are compressed without sampling first.
-const SAMPLED_FROM: usize = 64 << 10;
-
 /// One thing to put in the zip.
 #[derive(Clone, Debug)]
 pub struct Entry {
@@ -94,8 +88,6 @@ enum Done {
 
 struct Tools {
     level: Compressor,
-    fast: Compressor,
-    store: Compressor,
     open: Option<(usize, File)>,
 }
 
@@ -108,7 +100,7 @@ pub fn pack<W: Write>(entries: &[Entry], options: Options, out: W) -> Result<(Pa
     // Compressors are made here so a failure to allocate is an error, not a dead worker.
     let mut tools = Vec::with_capacity(threads);
     for _ in 0..threads {
-        tools.push(Tools { level: Compressor::new(options.level)?, fast: Compressor::new(1)?, store: Compressor::new(0)?, open: None });
+        tools.push(Tools { level: Compressor::new(options.level)?, open: None });
     }
     std::thread::scope(|scope| {
         for tools in tools {
@@ -154,10 +146,12 @@ fn work(entries: &[Entry], mut tools: Tools, jobs: &Receiver<Job>, done: &Sender
     for job in jobs {
         let item = match load(entries, &mut tools.open, &job) {
             Ok(raw) => {
-                let stored = dense(&mut tools.fast, &raw);
+                // Every chunk is compressed at the asked level: libdeflate writes what does not
+                // compress as stored blocks itself, so nothing is guessed from samples and no
+                // chunk comes out larger than a level-6 zlib makes it.
                 let mut data = Vec::new();
-                let compressor = if stored { &mut tools.store } else { &mut tools.level };
-                compressor.chunk(&raw, if job.last { Place::Last } else { Place::More }, &mut data);
+                tools.level.chunk(&raw, if job.last { Place::Last } else { Place::More }, &mut data);
+                let stored = data.len() >= raw.len();
                 Done::Chunk { data, crc: crc32(0, &raw), raw: raw.len() as u64, stored, entry: job.entry, first: job.first, last: job.last }
             }
             Err(source) => {
@@ -205,21 +199,6 @@ fn load(entries: &[Entry], open: &mut Option<(usize, File)>, job: &Job) -> io::R
         }
     }
     Ok(data)
-}
-
-/// Whether three samples of `data` do not compress.
-fn dense(fast: &mut Compressor, data: &[u8]) -> bool {
-    if data.len() < SAMPLED_FROM {
-        return false;
-    }
-    let mut out = Vec::new();
-    let mut packed = 0usize;
-    for at in [0, data.len() / 2 - SAMPLE / 2, data.len() - SAMPLE] {
-        out.clear();
-        fast.chunk(&data[at..at + SAMPLE], Place::Last, &mut out);
-        packed += out.len();
-    }
-    packed * DENSE_SHARE.1 >= 3 * SAMPLE * DENSE_SHARE.0
 }
 
 fn write<W: Write>(entries: &[Entry], done: &Receiver<(u64, Done)>, slots: &Receiver<()>, out: W) -> Result<(Packed, W), Error> {
