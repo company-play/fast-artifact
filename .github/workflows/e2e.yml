@@ -2,9 +2,7 @@
 # one job, against GitHub itself: test diagnostics, packages and release files, and build output.
 # Each side downloads its own artifact and the other's; every download must give its source back.
 # The step times are the comparison. The inputs are the benchmark's (bench/README.md).
-# Started by hand: `gh workflow run e2e.yml -f runner=<label>`. With `-f together='["a","b","c","d"]'`
-# that many jobs run at once, one machine each: they start their first upload at the same second
-# and wait for the clock before every later step, so each step runs while the other jobs run theirs.
+# Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
 name: e2e
 on:
   workflow_dispatch:
@@ -12,19 +10,11 @@ on:
       runner:
         description: The runner label to run on
         default: ubuntu-latest
-      together:
-        description: The jobs to run at once, a JSON list of their names
-        default: '["solo"]'
 permissions:
   actions: write
   contents: read
 jobs:
   e2e:
-    strategy:
-      fail-fast: false
-      matrix:
-        copy: ${{ fromJSON(inputs.together) }}
-    name: e2e ${{ matrix.copy }}
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 30
     env:
@@ -41,62 +31,26 @@ jobs:
           target/release/fast-artifact-bench launchers
       - name: inputs
         run: target/release/fast-artifact-bench inputs --work bench-work --only diagnostics,packages,build-output
-      # Jobs that run at once say they are ready with an artifact, and all start at one second the
-      # newest of those artifacts fixes: the second whole 45 s of the clock after it.
-      - { name: ready, if: strategy.job-total > 1, uses: actions/upload-artifact@v7, with: { name: "ready-${{ matrix.copy }}", path: Cargo.toml } }
-      - name: start together
-        if: strategy.job-total > 1
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TOTAL: ${{ strategy.job-total }}
-        run: |
-          set -euo pipefail
-          ready() { gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name | startswith("ready-")) | .created_at'; }
-          tries=0
-          until [ "$(ready | wc -l)" -ge "$TOTAL" ]; do
-            tries=$((tries + 1)); [ "$tries" -le 450 ] || { echo "::error::not every job said it is ready"; exit 1; }
-            sleep 2
-          done
-          go=$(( ($(date -d "$(ready | sort | tail -1)" +%s) / 45 + 2) * 45 ))
-          echo "GO $go, now $(date +%s)"
-          sleep $(( go - $(date +%s) ))
 
-      - { name: stock upload diagnostics, uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics-${{ matrix.copy }}", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours upload diagnostics, uses: ./upload, with: { name: "ours-diagnostics-${{ matrix.copy }}", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock upload packages, uses: actions/upload-artifact@v7, with: { name: "stock-packages-${{ matrix.copy }}", path: bench-work/inputs/packages, include-hidden-files: true } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours upload packages, uses: ./upload, with: { name: "ours-packages-${{ matrix.copy }}", path: bench-work/inputs/packages, include-hidden-files: true } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock upload build, uses: actions/upload-artifact@v7, with: { name: "stock-build-${{ matrix.copy }}", path: bench-work/inputs/build-output, include-hidden-files: true } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours upload build, uses: ./upload, with: { name: "ours-build-${{ matrix.copy }}", path: bench-work/inputs/build-output, include-hidden-files: true } }
+      - { name: stock upload diagnostics, uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
+      - { name: ours upload diagnostics, uses: ./upload, with: { name: "ours-diagnostics", path: bench-work/inputs/diagnostics, include-hidden-files: true } }
+      - { name: stock upload packages, uses: actions/upload-artifact@v7, with: { name: "stock-packages", path: bench-work/inputs/packages, include-hidden-files: true } }
+      - { name: ours upload packages, uses: ./upload, with: { name: "ours-packages", path: bench-work/inputs/packages, include-hidden-files: true } }
+      - { name: stock upload build, uses: actions/upload-artifact@v7, with: { name: "stock-build", path: bench-work/inputs/build-output, include-hidden-files: true } }
+      - { name: ours upload build, uses: ./upload, with: { name: "ours-build", path: bench-work/inputs/build-output, include-hidden-files: true } }
 
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of stock diagnostics, uses: actions/download-artifact@v8, with: { name: "stock-diagnostics-${{ matrix.copy }}", path: out/ss/diagnostics } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of ours diagnostics, uses: ./download, with: { name: "ours-diagnostics-${{ matrix.copy }}", path: out/oo/diagnostics } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of stock diagnostics, uses: ./download, with: { name: "stock-diagnostics-${{ matrix.copy }}", path: out/os/diagnostics } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of ours diagnostics, uses: actions/download-artifact@v8, with: { name: "ours-diagnostics-${{ matrix.copy }}", path: out/so/diagnostics } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of stock packages, uses: actions/download-artifact@v8, with: { name: "stock-packages-${{ matrix.copy }}", path: out/ss/packages } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of ours packages, uses: ./download, with: { name: "ours-packages-${{ matrix.copy }}", path: out/oo/packages } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of stock packages, uses: ./download, with: { name: "stock-packages-${{ matrix.copy }}", path: out/os/packages } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of ours packages, uses: actions/download-artifact@v8, with: { name: "ours-packages-${{ matrix.copy }}", path: out/so/packages } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of stock build, uses: actions/download-artifact@v8, with: { name: "stock-build-${{ matrix.copy }}", path: out/ss/build } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of ours build, uses: ./download, with: { name: "ours-build-${{ matrix.copy }}", path: out/oo/build } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: ours download of stock build, uses: ./download, with: { name: "stock-build-${{ matrix.copy }}", path: out/os/build } }
-      - { name: wait, if: strategy.job-total > 1, run: 'sleep $(( 45 - $(date +%s) % 45 ))' }
-      - { name: stock download of ours build, uses: actions/download-artifact@v8, with: { name: "ours-build-${{ matrix.copy }}", path: out/so/build } }
+      - { name: stock download of stock diagnostics, uses: actions/download-artifact@v8, with: { name: "stock-diagnostics", path: out/ss/diagnostics } }
+      - { name: ours download of ours diagnostics, uses: ./download, with: { name: "ours-diagnostics", path: out/oo/diagnostics } }
+      - { name: ours download of stock diagnostics, uses: ./download, with: { name: "stock-diagnostics", path: out/os/diagnostics } }
+      - { name: stock download of ours diagnostics, uses: actions/download-artifact@v8, with: { name: "ours-diagnostics", path: out/so/diagnostics } }
+      - { name: stock download of stock packages, uses: actions/download-artifact@v8, with: { name: "stock-packages", path: out/ss/packages } }
+      - { name: ours download of ours packages, uses: ./download, with: { name: "ours-packages", path: out/oo/packages } }
+      - { name: ours download of stock packages, uses: ./download, with: { name: "stock-packages", path: out/os/packages } }
+      - { name: stock download of ours packages, uses: actions/download-artifact@v8, with: { name: "ours-packages", path: out/so/packages } }
+      - { name: stock download of stock build, uses: actions/download-artifact@v8, with: { name: "stock-build", path: out/ss/build } }
+      - { name: ours download of ours build, uses: ./download, with: { name: "ours-build", path: out/oo/build } }
+      - { name: ours download of stock build, uses: ./download, with: { name: "stock-build", path: out/os/build } }
+      - { name: stock download of ours build, uses: actions/download-artifact@v8, with: { name: "ours-build", path: out/so/build } }
 
       - name: every pairing gives the source back
         run: |
@@ -108,13 +62,11 @@ jobs:
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          COPY: ${{ matrix.copy }}
-        run: gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq ".artifacts[] | select(.name | endswith(\"-$COPY\")) | \"SIZE \(.name) \(.size_in_bytes)\""
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | "SIZE \(.name) \(.size_in_bytes)"'
       - name: delete the artifacts
         if: always()
         env:
           GH_TOKEN: ${{ github.token }}
-          COPY: ${{ matrix.copy }}
         run: |
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq ".artifacts[] | select(.name | endswith(\"-$COPY\")) | .id" |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
             while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
