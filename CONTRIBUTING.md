@@ -20,7 +20,9 @@ and the binaries in `dist/`. `uses:` names those repositories; this one holds th
 1. Build `fast-artifact` for each platform, named as Node names them:
    - `linux-x64` and `linux-arm64`: `cargo zigbuild --release -p fast-artifact --target
      x86_64-unknown-linux-gnu.2.17`, and the same for `aarch64-unknown-linux-gnu.2.17`, so the
-     binaries run on any glibc from 2.17;
+     binaries run on any glibc from 2.17. Zig turns 512-bit vectors off unless told otherwise,
+     which libdeflate's AVX-512 checksum does not compile under: the x64 build sets
+     `CFLAGS_x86_64_unknown_linux_gnu=-mevex512`;
    - `darwin-arm64` and `darwin-x64`: `cargo build --release -p fast-artifact --target
      aarch64-apple-darwin`, and the same for `x86_64-apple-darwin`, with
      `MACOSX_DEPLOYMENT_TARGET=11.0`.
