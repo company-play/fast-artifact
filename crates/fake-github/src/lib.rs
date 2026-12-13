@@ -414,10 +414,10 @@ fn serve(state: &State, base: &str, stream: TcpStream) {
         }
         let mut pace = Pace::new(network().down);
         for piece in body.chunks(PACE_STEP) {
+            pace.take(piece.len());
             if stream.write_all(piece).is_err() {
                 return;
             }
-            pace.take(piece.len());
         }
     }
 }
