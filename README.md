@@ -37,6 +37,13 @@ speed of a single stream.
 | `bench/` | Speed and size against the stock action's own zip code |
 | `third_party/` | libdeflate and the patch applied to it |
 
+## Results
+
+On a 4-CPU machine, making the artifact zip is 5 to 9 times faster than the stock action and the
+zip is 0.7 to 10% smaller, default setting against default setting. The stock download action reads
+every one of them. The table per input, the levels, the thread counts and the raw rows are in
+[`bench/results/c3-standard-4-pack.md`](bench/results/c3-standard-4-pack.md).
+
 ## Building
 
 ```
