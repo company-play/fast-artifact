@@ -125,54 +125,20 @@ at the end of this file, between the `bench:start` and `bench:end` comment lines
 
 Whole steps of one job on a 4-CPU runner (Play Compute `play-4vcpu`, Ubuntu 24.04), against
 GitHub's artifact service: `actions/upload-artifact@v7` and `actions/download-artifact@v8` next to
-fast-artifact's two actions, on the same inputs. Times are the step's, as GitHub records them, to
-the second. Four options, each downloading the artifact it uploaded:
+fast-artifact's two actions, defaults on both sides, on three kinds of artifact. Times are the
+step's, as GitHub records them, to the second. Each side downloads the artifact it uploaded.
 
-- **stock**: the stock actions at their defaults;
-- **level 1** and **level 0**: the stock upload at `compression-level: 1` and `0`, both with
-  `ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY=32`, the most a 4-CPU runner is allowed. These are the
-  stock upload's two speed settings; the stock download has none;
-- **fast-artifact**: its defaults.
-
-Upload, seconds:
-
-| Input | Stock | Level 1 | Level 0 | fast-artifact |
-|---|---:|---:|---:|---:|
-| `node_modules`, 23,980 files, 492 MiB | 24 | 18 | 10 | 5 |
-| Rust `target/release`, 1,482 files, 223 MiB | 9 | 7 | 4 | 4 |
-| Playwright report, 169 files, 101 MiB | 5 | 5 | 3 | 3 |
-| One tar file, 1.0 GiB | 36 | 25 | 11 | 6 |
-| One build log, 512 MiB | 13 | 6 | 4 | 4 |
-| Random bytes, one file, 512 MiB | 21 | 23 | 9 | 7 |
-
-Download, seconds:
-
-| Input | Stock | Level 1 | Level 0 | fast-artifact |
-|---|---:|---:|---:|---:|
-| `node_modules` | 27 | 27 | 82 | 8 |
-| Rust `target/release` | 16 | 13 | 42 | 5 |
-| Playwright report | 20 | 17 | 17 | 6 |
-| One tar file | 53 | 57 | 191 | 8 |
-| One build log | 18 | 18 | 87 | 6 |
-| Random bytes | 87 | 92 | 83 | 7 |
-
-Artifact size, MiB:
-
-| Input | Stock | Level 1 | Level 0 | fast-artifact |
-|---|---:|---:|---:|---:|
-| `node_modules` | 144.2 | 162.6 | 497.1 | 142.0 |
-| Rust `target/release` | 80.4 | 85.7 | 223.1 | 78.2 |
-| Playwright report | 98.9 | 99.1 | 101.5 | 98.9 |
-| One tar file | 323.2 | 359.9 | 1,058.2 | 315.0 |
-| One build log | 94.8 | 107.8 | 512.0 | 86.1 |
-| Random bytes | 512.2 | 512.2 | 512.0 | 512.0 |
+| Artifact | Upload: stock | fast-artifact | Download: stock | fast-artifact | Size, MiB: stock | fast-artifact | Smaller |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Test and failure diagnostics: a report, logs, screenshots, traces; 170 files, 166 MiB | 7 s | 2 s | 20 s | 5 s | 111.5 | 110.3 | 1.0% |
+| Packages and release files: npm packages, a release archive; 10 files, 57 MiB | 4 s | 2 s | 10 s | 5 s | 56.7 | 56.6 | 0.1% |
+| Build output: `dist`, type files, source maps, binaries; 9,145 files, 199 MiB | 10 s | 3 s | 11 s | 5 s | 53.4 | 53.1 | 0.7% |
 
 The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-26, 15, 19, 54, 17 and 97 s for the six inputs, and fast-artifact's download of a stock artifact
-6, 5, 5, 12, 5 and 7 s. Every download of the run, in every pairing, was compared with its source
-and gave it back byte for byte. The workflow is
-[`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml); every step and every artifact's size
-in bytes is in [`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
+19, 11 and 11 s, and fast-artifact's download of a stock artifact 5 s each. Every download of the
+run, in every pairing, was compared with its source and gave it back byte for byte. The workflow
+is [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml); every step and every artifact's
+size in bytes is in [`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
 
 <!-- bench:start -->
 <!-- bench:end -->
