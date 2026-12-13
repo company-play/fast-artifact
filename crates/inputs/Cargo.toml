@@ -10,4 +10,9 @@ repository.workspace = true
 thiserror.workspace = true
 
 [dev-dependencies]
+fake-github = { path = "../fake-github" }
+pack = { path = "../pack" }
+pardeflate = { path = "../pardeflate" }
+stock = { path = "../stock" }
+zipfmt = { path = "../zipfmt" }
 serde_json.workspace = true

@@ -376,8 +376,13 @@ dependencies = [
 name = "inputs"
 version = "0.1.0"
 dependencies = [
+ "fake-github",
+ "pack",
+ "pardeflate",
  "serde_json",
+ "stock",
  "thiserror",
+ "zipfmt",
 ]
 
 [[package]]
