@@ -1,6 +1,6 @@
 //! The real pinned bundles against the fake: the stock upload's artifact comes back through the
-//! stock download, by the service and by the REST API, under a name URLs must encode. Skipped,
-//! saying so, without `node` or without GitHub to fetch the bundles from.
+//! stock download, by the service and by the REST API, under a name URLs must encode. Fails
+//! without `node` or without GitHub to fetch the bundles from.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -17,7 +17,7 @@ fn root(name: &str) -> PathBuf {
 
 #[test]
 fn the_stock_upload_and_download_round_trip_on_the_fake() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let fake = Fake::start();
     let job = Job::on(&fake, &root("round-trip")).unwrap();
     let mut state = 0x9E37_79B9_7F4A_7C15u64;
@@ -56,7 +56,7 @@ fn the_stock_upload_and_download_round_trip_on_the_fake() {
 
 #[test]
 fn a_failing_step_says_what_it_wrote() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let fake = Fake::start();
     let job = Job::on(&fake, &root("failing")).unwrap();
     let ran = job.run(&stock.download, &[("name", "never")]).unwrap();

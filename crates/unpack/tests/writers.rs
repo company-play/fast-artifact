@@ -187,9 +187,7 @@ fn same_as_stock(stock: &Stock, zip: &Path, name: &str) -> BTreeMap<String, Node
 fn zips_from_this_repositorys_pack() {
     let zip = pack_zip();
     round_trip(&zip, "pack-out");
-    if let Some(stock) = stock::ready() {
-        same_as_stock(stock, &zip, "pack");
-    }
+    same_as_stock(stock::ready(), &zip, "pack");
 }
 
 #[test]
@@ -203,9 +201,7 @@ fn zips_from_info_zip() {
         let zip = info_zip(flags, piped, name);
         assert_eq!(described(&zip), piped, "{name}: data descriptors only when piped");
         round_trip_as(&zip, &format!("{name}-out"), want.clone());
-        if let Some(stock) = stock::ready() {
-            same_as_stock(stock, &zip, name);
-        }
+        same_as_stock(stock::ready(), &zip, name);
     }
 }
 
@@ -217,15 +213,13 @@ fn zips_from_python() {
         let zip = python_zip(method, piped, name);
         assert_eq!(described(&zip), piped, "{name}: data descriptors only when piped");
         round_trip(&zip, &format!("{name}-out"));
-        if let Some(stock) = stock::ready() {
-            same_as_stock(stock, &zip, name);
-        }
+        same_as_stock(stock::ready(), &zip, name);
     }
 }
 
 #[test]
 fn zips_from_the_stock_upload_action() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let zip = stock_zip(stock, "stock");
     assert!(described(&zip), "archiver streams files with data descriptors");
     // The stock upload leaves empty directories out.
@@ -239,7 +233,7 @@ fn zips_from_the_stock_upload_action() {
 
 #[test]
 fn odd_names_modes_and_layouts_match_the_stock_download() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let mut cp437 = Raw::file("x", b"dos name");
     cp437.name = b"caf\x82 men\xa4.txt".to_vec();
     cp437.utf8 = false;

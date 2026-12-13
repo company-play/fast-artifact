@@ -124,7 +124,7 @@ fn a_mixed_tree_comes_back_as_the_stock_actions_leave_it() {
 
 #[test]
 fn the_stock_download_unpacks_what_upload_sent() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let job = Job::new("stock-reads");
     let big = mixed_tree(&job.workspace);
     let up = job.run(upload::run, &job.env(&[("name", "tree"), ("path", "src")]));
@@ -137,7 +137,7 @@ fn the_stock_download_unpacks_what_upload_sent() {
 
 #[test]
 fn download_unpacks_what_the_stock_upload_sent() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let job = Job::new("reads-stock");
     let big = mixed_tree(&job.workspace);
     let runner = job.stock_job();

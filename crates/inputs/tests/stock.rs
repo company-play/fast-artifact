@@ -4,7 +4,7 @@
 //! against a fake, and what they did is compared with what this crate says they do: the files
 //! found, the root directory, the lines about them, the zip's entries (name, size and CRC-32,
 //! which tells the file read) or the failure; and which artifacts land in which directory.
-//! Skipped, saying so, without `node` or without GitHub to fetch the bundles from.
+//! Fails without `node` or without GitHub to fetch the bundles from.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -343,7 +343,7 @@ fn scratch() -> PathBuf {
 
 #[test]
 fn the_search_and_zip_names_match_the_stock_upload() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let scratch = scratch().join("search");
     let (ws, home) = fixture(&scratch.join("tree"));
     let fake = Fake::start();
@@ -380,7 +380,7 @@ fn the_search_and_zip_names_match_the_stock_upload() {
 
 #[test]
 fn the_download_pattern_matches_the_stock_download() {
-    let Some(stock) = stock::ready() else { return };
+    let stock = stock::ready();
     let scratch = scratch().join("pattern");
     let fake = Fake::start();
     fs::create_dir_all(scratch.join("zips")).expect("a zips directory");

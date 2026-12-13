@@ -1,5 +1,5 @@
 //! A whole quick run through every arm with the real stock bundles, then the README block made
-//! from its results. Skipped, saying so, without `node` or GitHub to fetch the bundles from.
+//! from its results. Fails without `node` or GitHub to fetch the bundles from.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -25,9 +25,7 @@ fn fast_artifact() -> PathBuf {
 
 #[test]
 fn a_quick_run_takes_every_arm_and_every_pairing_gives_the_source_back() {
-    if stock::ready().is_none() {
-        return;
-    }
+    let _ = stock::ready();
     let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("bench-run-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     let out = Command::new(env!("CARGO_BIN_EXE_fast-artifact-bench"))

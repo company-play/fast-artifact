@@ -151,17 +151,6 @@ pub enum Error {
     NoBlob(String),
 }
 
-impl Error {
-    /// Whether the failure is that GitHub could not be reached at all.
-    pub fn offline(&self) -> bool {
-        matches!(
-            self,
-            Self::Fetch { source, .. }
-                if matches!(**source, ureq::Error::Io(_) | ureq::Error::HostNotFound | ureq::Error::ConnectionFailed | ureq::Error::Timeout(_))
-        )
-    }
-}
-
 /// Where fetched actions are kept: `stock-actions` in the workspace's target directory, or in
 /// `CARGO_TARGET_DIR` when that is set.
 pub fn store() -> PathBuf {
@@ -213,29 +202,16 @@ impl Stock {
     }
 }
 
-/// Both pinned actions in [`store`], for tests; `None`, saying why on standard error, when
-/// `node` is missing or GitHub cannot be reached to fetch them.
+/// Both pinned actions in [`store`], for tests.
 ///
 /// # Panics
 ///
-/// On any other failure to fetch them: a test must not pass on a broken fetch.
-pub fn ready() -> Option<&'static Stock> {
-    static READY: OnceLock<Option<Stock>> = OnceLock::new();
-    READY
-        .get_or_init(|| {
-            if node_version().is_none() {
-                eprintln!("SKIPPED: `node` is not installed, so the stock actions are not run");
-                return None;
-            }
-            match Stock::fetch(&store()) {
-                Ok(stock) => Some(stock),
-                Err(error) if error.offline() => {
-                    let cause = std::error::Error::source(&error).map(ToString::to_string).unwrap_or_default();
-                    eprintln!("SKIPPED: the stock actions could not be fetched from GitHub: {error}: {cause}");
-                    None
-                }
-                Err(error) => panic!("fetching the stock actions failed: {error:?}"),
-            }
-        })
-        .as_ref()
+/// When `node` is not installed or the actions cannot be fetched: a test that compares with the
+/// stock actions fails without them, it never passes unrun.
+pub fn ready() -> &'static Stock {
+    static READY: OnceLock<Stock> = OnceLock::new();
+    READY.get_or_init(|| {
+        assert!(node_version().is_some(), "`node` is not installed; the tests run the stock actions with it");
+        Stock::fetch(&store()).unwrap_or_else(|error| panic!("fetching the stock actions from GitHub failed: {error:?}"))
+    })
 }

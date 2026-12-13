@@ -102,7 +102,6 @@ fn a_tarball_of_another_commit_is_refused_and_leaves_nothing() {
     let store = store("commit");
     let error = fetch(&PINNED, &base, &store).unwrap_err();
     assert!(matches!(&error, Error::Commit { got, .. } if got == "ffffffffffffffffffffffffffffffffffffffff"), "{error:?}");
-    assert!(!error.offline());
     assert_eq!(fs::read_dir(&store).unwrap().count(), 0);
 }
 
@@ -115,11 +114,11 @@ fn a_tarball_without_its_entry_file_is_refused() {
 }
 
 #[test]
-fn a_missing_tag_fails_and_an_unreachable_host_is_offline() {
+fn a_missing_tag_and_an_unreachable_host_fail() {
     let (base, _) = host("/elsewhere".to_owned(), Vec::new());
     let error = fetch(&PINNED, &base, &store("missing")).unwrap_err();
-    assert!(matches!(error, Error::Fetch { .. }) && !error.offline(), "{error:?}");
+    assert!(matches!(error, Error::Fetch { .. }), "{error:?}");
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap();
     let error = fetch(&PINNED, &format!("http://{closed}"), &store("offline")).unwrap_err();
-    assert!(error.offline(), "{error:?}");
+    assert!(matches!(error, Error::Fetch { .. }), "{error:?}");
 }

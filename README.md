@@ -126,7 +126,7 @@ cargo run --release -p bench -- --quick --only log,random
 ```
 
 A C compiler is needed for the bundled libdeflate. The tests that run the stock actions need
-Node and fetch the actions from GitHub once; without either they say so and are skipped.
+Node and fetch the actions from GitHub once; without either they fail, saying which is missing.
 
 ## Contributing
 
