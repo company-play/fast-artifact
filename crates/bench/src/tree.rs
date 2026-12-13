@@ -54,12 +54,16 @@ impl fmt::Display for Mismatch {
 }
 
 /// The files a stock round trip of `dir` leaves: each name with the file its bytes come from.
+///
+/// A directory with no file in it is an error: nothing could have been uploaded from it.
 pub fn expected(dir: &Path) -> Result<BTreeMap<String, PathBuf>, Error> {
+    // The search takes whole paths only; a relative `dir` would find nothing.
+    let dir = dir.canonicalize().map_err(io("finding", dir))?;
     let cwd = dir.to_string_lossy().into_owned();
     let options = inputs::SearchOptions { include_hidden_files: true, cwd: cwd.clone(), home: cwd.clone() };
     let found = inputs::search(&cwd, &options)?;
     if found.files_to_upload.is_empty() {
-        return Ok(BTreeMap::new());
+        return Err(Error::Program(format!("{} holds no file to compare with", dir.display())));
     }
     Ok(inputs::zip_entries(&found)?.into_iter().filter_map(|entry| Some((entry.zip_name, entry.source?))).collect())
 }
