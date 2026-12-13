@@ -287,6 +287,17 @@ pub fn chart_text(rows: &[Measured]) -> String {
     out
 }
 
+/// The chart's text in `readme`.
+pub fn read_chart_text(readme: &str) -> Result<&str, Error> {
+    let missing = || Error::Readme(format!("the README has no one `{CHART}...\"` to read"));
+    if readme.matches(CHART).count() != 1 {
+        return Err(missing());
+    }
+    let start = readme.find(CHART).ok_or_else(missing)? + CHART.len();
+    let end = start + readme[start..].find('"').ok_or_else(missing)?;
+    Ok(&readme[start..end])
+}
+
 /// `readme` with its chart's text replaced by `text`.
 pub fn rewrite_chart_text(readme: &str, text: &str) -> Result<String, Error> {
     let missing = || Error::Readme(format!("the README has no one `{CHART}...\"` to rewrite"));
