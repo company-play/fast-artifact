@@ -66,7 +66,7 @@ fn an_upload_commits_the_bytes_written_on_parallel_connections() {
     assert_eq!(uploaded.blocks, 11);
     assert_eq!(uploaded.sha256_hex(), hex(&Sha256::digest(&data)));
     let state = fake.inner();
-    assert_eq!(state.blobs["out"].data, data);
+    assert_eq!(*state.blobs["out"].data, data);
     assert_eq!(state.blobs["out"].content_type, "application/zip");
     assert_eq!(state.block_puts.len(), 11);
     assert_eq!(state.max_in_flight, 4, "every connection sent at once");
@@ -179,7 +179,7 @@ fn a_failed_block_is_sent_again_and_one_that_keeps_failing_fails_the_upload() {
     let mut upload = BlockUpload::new(&fake.url("once", 0), upload_options(2, 2)).unwrap();
     upload.write_all(&data).unwrap();
     upload.finish().unwrap();
-    assert_eq!(fake.inner().blobs["once"].data, data);
+    assert_eq!(*fake.inner().blobs["once"].data, data);
     assert_eq!(fake.inner().block_puts.iter().filter(|&&i| i == 2).count(), 2);
 
     fake.set(|s| {
@@ -231,7 +231,7 @@ fn write_waits_while_every_connection_is_busy_and_the_queue_is_full() {
     fake.set(|s| s.gate_closed = false);
     let uploaded = writer.join().unwrap().finish().unwrap();
     assert_eq!(uploaded.blocks, 6);
-    assert_eq!(fake.inner().blobs["slow"].data, data);
+    assert_eq!(*fake.inner().blobs["slow"].data, data);
 }
 
 #[test]
