@@ -3,8 +3,10 @@
 Faster uploads and downloads of GitHub Actions artifacts, with zips that are smaller and that
 every existing tool still reads.
 
-Status: early. The zip packer works and is measured; the upload and download commands and the
-two actions are being built.
+Status: early. The zip packer works and is measured. The upload and download commands and the
+two actions work end to end against an in-process fake of GitHub's artifact service and blob
+storage, and against the stock action's own zip writer and reader; they have not yet run on a
+GitHub runner.
 
 ## Why
 
@@ -33,7 +35,11 @@ speed of a single stream.
 | `crates/zipfmt` | The zip records, written front to back, zip64 included |
 | `crates/pack` | Files into a zip on every core |
 | `crates/unpack` | A zip behind range reads into a directory, fetched and inflated in parallel, as the stock download unpacks it |
-| `crates/cli` | The `fast-artifact` command |
+| `crates/inputs` | What the stock actions do with their inputs: parsing, the file search, zip names, artifact selection, outputs and their log lines |
+| `crates/ghartifact` | The artifact service client, block uploads, ranged blob reads, and the REST calls the download makes with a token |
+| `crates/fake-github` | An in-process fake of the artifact service, blob storage and those REST calls, used by the tests |
+| `crates/cli` | The `fast-artifact` command: `upload` and `download` behave as the stock actions from the step's environment; `pack` is the packer alone, for `bench/` |
+| `actions/upload`, `actions/download` | The two actions: they run `fast-artifact upload` and `fast-artifact download` |
 | `bench/` | Speed and size against the stock action's own zip code |
 | `third_party/` | libdeflate and the patch applied to it |
 
@@ -43,6 +49,9 @@ speed of a single stream.
 cargo build --release
 cargo test
 ```
+
+The tests that compare with the stock action's zip writer and reader need `node` and install
+`archiver` and `unzip-stream` once into `target/tmp`; without `node` they say so and pass.
 
 ## Measuring
 

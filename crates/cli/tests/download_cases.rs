@@ -226,9 +226,9 @@ fn skip_decompress_keeps_a_zip_as_it_came() {
     job.fake.add_artifact("kept", zip.clone(), "application/zip");
     let ran = job.run(download::run, &job.env(&[("name", "kept"), ("path", "out"), ("skip-decompress", "true")]));
     assert!(!ran.failed, "{:#?}", ran.lines);
-    assert!(ran.has(&format!(
+    assert!(ran.has(
         "::debug::Content-Type: application/zip, mimeType: application/zip, urlEndsWithZip: false, isZip: true, skipDecompress: true"
-    )));
+    ));
     assert_eq!(tree(&job.workspace.join("out")), expected(&[("artifact", &zip)]));
 }
 
