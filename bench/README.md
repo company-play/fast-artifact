@@ -2,8 +2,7 @@
 
 `fast-artifact-bench` (`crates/bench`) runs the stock `actions/upload-artifact` and
 `actions/download-artifact` against fast-artifact on the same inputs, checks every download
-gives the files back, and writes the numbers to `bench/results/`. The packing block at the end of
-this file is generated from those files.
+gives the files back, and writes the numbers to `bench/results/`.
 
 ## Running it
 
@@ -43,8 +42,9 @@ Options:
 | `--build-outputs <dir>` | The directory the `build-outputs` input copies; default `target/release` |
 
 `fast-artifact-bench inputs [--quick] [--only ...]` only builds the inputs and prints where they
-are; `fast-artifact-bench compare <source> <download>...` checks downloads against their source.
-The `e2e` workflow uses both.
+are; `fast-artifact-bench compare <source> <download>...` checks downloads against their source;
+`fast-artifact-bench launchers` writes the two actions' entry files (`upload/index.js`,
+`download/index.js`), which the repository does not hold. The `e2e` workflow uses all three.
 
 ## The stock actions
 
@@ -61,11 +61,11 @@ All arms of a run talk to one in-process stand-in for GitHub's artifact service
 | Arm | What runs |
 |---|---|
 | Stock upload | The stock upload action |
-| fast-artifact upload | `upload/index.js`, which starts the `fast-artifact` binary, as a runner starts it |
+| fast-artifact upload | The upload action's entry file, which starts the `fast-artifact` binary, as a runner starts it |
 | Stock download of the stock artifact | The stock download action |
-| fast-artifact download of the stock artifact | `download/index.js` |
+| fast-artifact download of the stock artifact | The download action's entry file |
 | Stock download of the fast-artifact artifact | The stock download action |
-| fast-artifact download of the fast-artifact artifact | `download/index.js` |
+| fast-artifact download of the fast-artifact artifact | The download action's entry file |
 | Packing (`--pack-only`) | fast-artifact's packer as a library, writing to nowhere |
 
 Every upload names the input's directory with `include-hidden-files: true`; every other input is
@@ -101,9 +101,9 @@ The stand-in serves on loopback, so by default the network costs nothing and the
 actions' own work: reading, compressing, hashing, zip handling, unpacking, writing and start-up.
 
 `--model-network` makes the stand-in pace every connection on its own: answer bodies at 17 MiB/s,
-request bodies at 33 MiB/s, and 100 ms before a new connection's first request is read. These are
-what one connection from a 4-CPU runner 31 ms from GitHub's artifact store measured. A client on
-one connection then gets one connection's rate and a client on many gets many, as on GitHub.
+request bodies at 33 MiB/s, and 100 ms before a new connection's first request is read: about
+what one connection from a runner to GitHub's artifact store gives. A client on one connection
+then gets one connection's rate and a client on many gets many, as on GitHub.
 
 It is not GitHub: there is no shared limit across connections, no TCP slow start, loss or
 congestion, and no service time on GitHub's side. Results taken with it say "modelled network"

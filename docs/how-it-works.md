@@ -14,7 +14,7 @@
 
 | Path | What |
 |---|---|
-| `upload`, `download` | The two actions: a few lines of JavaScript that start the binary a release carries in `dist/` |
+| `upload`, `download` | The two actions. A release adds each one's entry file and the binaries in `dist/` |
 | `crates/cli` | The `fast-artifact` command |
 | `crates/inputs` | The stock actions' inputs, file search, zip names, outputs and log lines |
 | `crates/pack` | Files into a zip on every core |
@@ -28,3 +28,11 @@
 | `crates/bench` | The benchmark, `fast-artifact-bench` |
 | `bench/` | How the benchmark runs, and its results |
 | `third_party/` | libdeflate and the patch applied to it |
+
+## Why a release carries a JavaScript file
+
+A runner gives a job's artifact credentials only to JavaScript and container actions, never to a
+`run:` step. A container action runs on Linux only and starts slowly, so each action is a
+JavaScript action whose one file starts the native binary and does nothing else. That file is
+text in `crates/bench/src/launcher.rs`; it is written into `upload/` and `download/` when a
+release is cut, beside the binaries in `dist/`, so the repository itself holds no JavaScript.
