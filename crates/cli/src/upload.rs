@@ -175,6 +175,9 @@ fn upload_artifact(cx: &Context, inputs: &UploadInputs, found: &SearchResult) ->
         return Err(upload.abort().map_or(error, Error::Service));
     }
     let uploaded = upload.finish()?;
+    if uploaded.raced > 0 {
+        cx.lines.info(format!("{} block request(s) ran long and were sent again on a new connection", uploaded.raced));
+    }
     finalize(cx, &service, &name, uploaded)
 }
 

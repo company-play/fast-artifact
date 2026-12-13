@@ -259,6 +259,29 @@ fn ranges_at_the_blob_edges_read_exactly_and_reuse_one_connection() {
 }
 
 #[test]
+fn a_stalled_block_is_sent_again_and_the_upload_does_not_wait_for_it() {
+    let fake = Fake::start();
+    fake.set(|s| {
+        s.block_delay = Duration::from_millis(2);
+        s.stall_block.insert(9);
+    });
+    let url = service(&fake).create("out", "application/zip", None).unwrap();
+    let data = bytes(12 * 1024);
+
+    let start = Instant::now();
+    let mut upload = BlockUpload::new(&url, upload_options(2, 2)).unwrap();
+    upload.write_all(&data).unwrap();
+    let uploaded = upload.finish().unwrap();
+
+    assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+    assert_eq!((uploaded.blocks, uploaded.raced), (12, 1));
+    let state = fake.inner();
+    assert_eq!(*state.blobs["out"].data, data);
+    assert_eq!(state.stalled_blocks, 1, "the first request is still held when the upload ends");
+    assert_eq!(state.block_puts.iter().filter(|index| **index == 9).count(), 2);
+}
+
+#[test]
 fn a_stalled_range_is_raced_and_the_second_request_wins() {
     let fake = Fake::start();
     let data = bytes(64 << 10);

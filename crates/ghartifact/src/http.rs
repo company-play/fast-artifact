@@ -143,28 +143,34 @@ pub(crate) struct Put<'a> {
 pub(crate) fn put(agent: &Agent, put: &Put<'_>, retry: &Retry) -> Result<(), Error> {
     let mut failed = 0;
     loop {
-        let mut request = if failed == 0 { agent.put(put.url) } else { fresh(agent).put(put.url) };
-        for (name, value) in put.headers {
-            request = request.header(*name, *value);
-        }
-        let (again, error) = match request.send(put.body) {
-            Ok(response) if response.status().is_success() => {
-                // Reading the empty body to its end hands the connection back for reuse.
-                let _ = io::copy(&mut response.into_body().into_reader(), &mut io::sink());
-                return Ok(());
-            }
-            Ok(response) => {
-                let status = response.status().as_u16();
-                let error = Error::Status { action: put.action, url: scrub(put.url), status, body: snippet(response) };
-                (matches!(status, 500 | 503), error)
-            }
-            Err(source) => (transient(&source), Error::Transport { action: put.action, url: scrub(put.url), source }),
-        };
+        let tried = if failed == 0 { put_once(agent, put) } else { put_once(&fresh(agent), put) };
+        let Err((again, error)) = tried else { return Ok(()) };
         failed += 1;
         if !again || failed >= retry.tries {
             return Err(error);
         }
         thread::sleep(retry.wait(failed));
+    }
+}
+
+/// Sends `put` once on `agent`; a failure comes with whether it is worth another try.
+pub(crate) fn put_once(agent: &Agent, put: &Put<'_>) -> Result<(), (bool, Error)> {
+    let mut request = agent.put(put.url);
+    for (name, value) in put.headers {
+        request = request.header(*name, *value);
+    }
+    match request.send(put.body) {
+        Ok(response) if response.status().is_success() => {
+            // Reading the empty body to its end hands the connection back for reuse.
+            let _ = io::copy(&mut response.into_body().into_reader(), &mut io::sink());
+            Ok(())
+        }
+        Ok(response) => {
+            let status = response.status().as_u16();
+            let error = Error::Status { action: put.action, url: scrub(put.url), status, body: snippet(response) };
+            Err((matches!(status, 500 | 503), error))
+        }
+        Err(source) => Err((transient(&source), Error::Transport { action: put.action, url: scrub(put.url), source })),
     }
 }
 

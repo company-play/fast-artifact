@@ -102,6 +102,10 @@ pub struct Inner {
     pub fail_block: HashMap<u64, u32>,
     /// Each block upload takes this long.
     pub block_delay: Duration,
+    /// Block indexes whose next upload is held until the fake is dropped.
+    pub stall_block: HashSet<u64>,
+    /// Block uploads held so now.
+    pub stalled_blocks: usize,
     /// Block uploads are held while this is set.
     pub gate_closed: bool,
     pub in_flight: usize,
@@ -625,6 +629,14 @@ fn put_block(state: &State, name: &str, request: &Request) -> Answer {
     let deadline = Instant::now() + HANG;
     while inner.gate_closed && !inner.released && Instant::now() < deadline {
         inner = state.changed.wait_timeout(inner, HANG).unwrap_or_else(PoisonError::into_inner).0;
+    }
+    if inner.stall_block.remove(&index) {
+        inner.stalled_blocks += 1;
+        state.changed.notify_all();
+        while !inner.released && Instant::now() < deadline {
+            inner = state.changed.wait_timeout(inner, HANG).unwrap_or_else(PoisonError::into_inner).0;
+        }
+        inner.stalled_blocks -= 1;
     }
     let delay = inner.block_delay;
     drop(inner);

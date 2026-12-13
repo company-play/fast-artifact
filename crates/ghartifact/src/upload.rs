@@ -1,10 +1,17 @@
 //! Bytes written to a signed upload URL as Azure block blob blocks, on many connections.
+//!
+//! A block's request that runs long by the recent blocks' times is raced by another on a
+//! connection of its own, and the first to succeed sends the block: one stalled connection does
+//! not hold the upload. A request that fails is tried again by the retry rules, as before.
+//! Sending a block twice is safe: a block id names its bytes until the list is committed.
 
+use std::collections::VecDeque;
 use std::io::{self, Write};
 use std::mem;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
@@ -13,6 +20,7 @@ use sha2::{Digest, Sha256};
 use ureq::Agent;
 
 use crate::Error;
+use crate::blob::{HEDGE_AFTER, RACERS, WINDOW, expected};
 use crate::http::{self, Put, Retry, STORAGE_VERSION, lock, with_query};
 
 /// How a [`BlockUpload`] cuts and sends.
@@ -68,6 +76,8 @@ pub struct Uploaded {
     pub sha256: [u8; 32],
     /// Blocks it was sent in.
     pub blocks: u64,
+    /// Times a block was sent again because a request for it ran long.
+    pub raced: u64,
 }
 
 impl Uploaded {
@@ -86,12 +96,41 @@ struct Shared {
     failure: Mutex<Option<Error>>,
     /// Bytes of the blocks sent so far.
     sent: Mutex<u64>,
+    /// The time and bytes of each recent block request that succeeded.
+    recent: Mutex<VecDeque<(Duration, usize)>>,
+    /// Signalled when a block request ends.
+    wake: Condvar,
+    /// Times a block was sent again because a request for it ran long.
+    raced: AtomicU64,
+}
+
+/// The requests racing in one try to send a block, and their outcomes: a failure comes with
+/// whether it is worth another try.
+struct Race {
+    /// The block's URL.
+    url: Arc<str>,
+    block: Arc<Vec<u8>>,
+    outcomes: Mutex<Vec<Result<(), (bool, Error)>>>,
 }
 
 impl Shared {
     fn fail(&self, error: Error) {
         lock(&self.failure).get_or_insert(error);
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Records a request's outcome in its race and wakes every waiting sender.
+    fn finished(&self, race: &Race, outcome: Result<(), (bool, Error)>, took: Duration) {
+        let mut recent = lock(&self.recent);
+        if outcome.is_ok() {
+            if recent.len() == WINDOW {
+                recent.pop_front();
+            }
+            recent.push_back((took, race.block.len()));
+        }
+        lock(&race.outcomes).push(outcome);
+        drop(recent);
+        self.wake.notify_all();
     }
 
     /// Counts a block of `len` bytes sent and tells `progress`, under the count's lock so the
@@ -208,7 +247,12 @@ impl BlockUpload {
         let commit = Put { action: "committing the block list to", url: &url, body: list.as_bytes(), headers: &headers };
         http::put(&self.agent, &commit, &self.options.retry)?;
         let hash = mem::take(&mut self.hash);
-        Ok(Uploaded { size: self.size, sha256: hash.finalize().into(), blocks: self.blocks })
+        Ok(Uploaded {
+            size: self.size,
+            sha256: hash.finalize().into(),
+            blocks: self.blocks,
+            raced: self.shared.raced.load(Ordering::SeqCst),
+        })
     }
 
     /// Hands the filled block to the sending threads, waiting while they are all busy.
@@ -301,12 +345,80 @@ impl Sending {
             }
             let id = block_id(&self.prefix, index);
             let url = with_query(&self.url, &format!("comp=block&blockid={}", percent(&id)));
-            let headers = [("Content-Type", "application/octet-stream"), ("x-ms-version", STORAGE_VERSION)];
-            let put = Put { action: "uploading a block to", url: &url, body: &block, headers: &headers };
-            match http::put(&self.agent, &put, &self.retry) {
-                Ok(()) => self.shared.sent(block.len(), self.progress.as_ref()),
+            let len = block.len();
+            match self.send(&Arc::from(url), &Arc::new(block)) {
+                Ok(()) => self.shared.sent(len, self.progress.as_ref()),
                 Err(error) => self.shared.fail(error),
             }
+        }
+    }
+
+    /// Sends `block` to `url`, trying again by the retry rules on what the Azure storage SDK
+    /// retries: connection failures, 500 and 503. Each retry opens a connection of its own.
+    fn send(&self, url: &Arc<str>, block: &Arc<Vec<u8>>) -> Result<(), Error> {
+        let mut failed = 0;
+        loop {
+            let race = Arc::new(Race { url: Arc::clone(url), block: Arc::clone(block), outcomes: Mutex::new(Vec::new()) });
+            let agent = if failed == 0 { self.agent.clone() } else { http::fresh(&self.agent) };
+            let Err((again, error)) = self.race(&race, agent) else { return Ok(()) };
+            failed += 1;
+            if !again || failed >= self.retry.tries {
+                return Err(error);
+            }
+            thread::sleep(self.retry.wait(failed));
+        }
+    }
+
+    /// One try: a request on `agent`, and another on a connection of its own each time the
+    /// newest one runs long. The first request to succeed sends the block; the try fails when
+    /// every request it started did, with the first one's failure.
+    fn race(&self, race: &Arc<Race>, agent: Agent) -> Result<(), (bool, Error)> {
+        self.launch(race, agent);
+        let mut launched = 1;
+        let mut last = Instant::now();
+        let mut held = lock(&self.shared.recent);
+        loop {
+            {
+                let mut outcomes = lock(&race.outcomes);
+                if outcomes.iter().any(Result::is_ok) {
+                    return Ok(());
+                }
+                if outcomes.len() == launched {
+                    return outcomes.swap_remove(0);
+                }
+            }
+            let due = (launched < RACERS).then(|| expected(&held, race.block.len())).flatten().map(|e| last + e * HEDGE_AFTER);
+            match due {
+                Some(due) if Instant::now() >= due => {
+                    drop(held);
+                    self.launch(race, http::fresh(&self.agent));
+                    self.shared.raced.fetch_add(1, Ordering::SeqCst);
+                    launched += 1;
+                    last = Instant::now();
+                    held = lock(&self.shared.recent);
+                }
+                Some(due) => {
+                    let wait = due.saturating_duration_since(Instant::now());
+                    held = self.shared.wake.wait_timeout(held, wait).unwrap_or_else(|e| e.into_inner()).0;
+                }
+                None => held = self.shared.wake.wait(held).unwrap_or_else(|e| e.into_inner()),
+            }
+        }
+    }
+
+    /// Starts one request of `race` on its own thread, on `agent`'s connections; its outcome
+    /// joins the race's.
+    fn launch(&self, race: &Arc<Race>, agent: Agent) {
+        let (shared, racer) = (Arc::clone(&self.shared), Arc::clone(race));
+        let spawned = thread::Builder::new().name("block-put".into()).spawn(move || {
+            let start = Instant::now();
+            let headers = [("Content-Type", "application/octet-stream"), ("x-ms-version", STORAGE_VERSION)];
+            let put = Put { action: "uploading a block to", url: &racer.url, body: &racer.block, headers: &headers };
+            let outcome = http::put_once(&agent, &put);
+            shared.finished(&racer, outcome, start.elapsed());
+        });
+        if spawned.is_err() {
+            self.shared.finished(race, Err((false, Error::Thread("could not start"))), Duration::ZERO);
         }
     }
 }

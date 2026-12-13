@@ -132,8 +132,10 @@ Download:
   read and compressed on every core in 4 MiB chunks.
 - Upload sends its 8 MiB blocks on 8 connections when `ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY` is
   not set, where the stock action uses 5; when it is set, the stock rules and caps apply.
-- Upload has no stall timeout: `ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS` is not read, and a block
-  request that fails is tried again by the Azure storage SDK's rules.
+- Upload has no stall timeout: `ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS` is not read. A block
+  request that runs long by the recent blocks' times is raced by another on a new connection,
+  and the log then says how many blocks were sent again; a block request that fails is tried
+  again by the Azure storage SDK's rules.
 - Download reads each artifact on parallel ranges, one connection per 8 MiB of it from 1 to 32,
   and unpacks it as the ranges arrive. A range that runs long is raced by another request, a
   failed range is tried again on a new connection, and an expired URL is signed anew. The stock

@@ -4,6 +4,7 @@
   chunk is compressed on its own with libdeflate, and the chunks are joined into one ordinary
   DEFLATE stream per file. This needs one small addition to libdeflate, kept as a patch in
   `third_party/`. The zip is written straight into parallel block uploads, with no temporary file.
+  A block upload that stalls is raced by a second request.
 - **Download.** The zip's directory is read first, then the artifact is fetched in parallel ranges
   and files are inflated on every core as their bytes arrive. A range that stalls is raced by a
   second request. Each file's checksum and size are verified.

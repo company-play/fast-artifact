@@ -16,17 +16,17 @@ use crate::http::{self, Retry, lock, scrub, snippet, transient};
 /// Signs a new download URL of the same blob, for when the old one expired.
 pub type Resign = Box<dyn Fn() -> Result<String, Error> + Send + Sync>;
 
-/// A range still running after this many times the time the recent ranges' median says it
-/// needs is raced by a second request.
-const HEDGE_AFTER: u32 = 4;
+/// A range, or an uploaded block, still running after this many times the time the recent ones'
+/// median says it needs is raced by a second request.
+pub(crate) const HEDGE_AFTER: u32 = 4;
 
-/// Requests that race for one range at most.
-const RACERS: usize = 3;
+/// Requests that race for one range or block at most.
+pub(crate) const RACERS: usize = 3;
 
-/// Recent range times kept for the median.
-const WINDOW: usize = 64;
+/// Recent times kept for the median.
+pub(crate) const WINDOW: usize = 64;
 
-/// Range times needed before a range is raced.
+/// Times needed before a range or block is raced.
 const MIN_SAMPLES: usize = 3;
 
 /// Bytes read from an answer's body at a time, between looks at whether the race was won.
@@ -286,7 +286,7 @@ impl Times {
 ///
 /// A recent range of `b` bytes that took `t` says `len` bytes take `t * len / b`, but no less
 /// than `t`: a short range still pays a whole request's latency.
-fn expected(recent: &VecDeque<(Duration, usize)>, len: usize) -> Option<Duration> {
+pub(crate) fn expected(recent: &VecDeque<(Duration, usize)>, len: usize) -> Option<Duration> {
     if recent.len() < MIN_SAMPLES {
         return None;
     }
