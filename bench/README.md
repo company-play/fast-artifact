@@ -138,12 +138,12 @@ downloads the artifact it uploaded.
 
 | Artifact | Upload: stock | fast-artifact | Download: stock | fast-artifact | Size, MiB: stock | fast-artifact | Smaller |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Playwright report and test log: the HTML report of 24 tests with traces, videos and screenshots, and a 64 MiB log; 170 files, 164 MiB | 7 s | 3 s | 19 s | 6 s | 109.5 | 108.3 | 1.0% |
-| Docker image: `docker save` of `node:24`; one tar, 1.1 GiB | 41 s | 7 s | 93 s | 9 s | 391.1 | 378.9 | 3.1% |
-| Rust build: `target/release` of bat 0.27.0; 2,447 files, 501 MiB | 22 s | 5 s | 40 s | 5 s | 181.9 | 176.3 | 3.1% |
+| Playwright report and test log (24 tests: traces, videos, screenshots); 170 files, 170 MiB | 7.15 s | 2.95 s | 24.06 s | 6.15 s | 115.6 | 114.5 | 1.0% |
+| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 39.32 s | 6.02 s | 72.27 s | 8.96 s | 391.1 | 378.9 | 3.1% |
+| Rust build (target/release of bat 0.27.0); 2,447 files, 501 MiB | 22.73 s | 4.91 s | 32.67 s | 5.75 s | 181.9 | 176.3 | 3.1% |
 
 The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-21, 63 and 30 s, and fast-artifact's download of a stock artifact 7, 11 and 8 s.
+22.55, 72.78 and 34.78 s, and fast-artifact's download of a stock artifact 5.24, 8.64 and 7.51 s.
 
 <!-- github:end -->
 
@@ -162,8 +162,8 @@ own, one at a time, and compares every download with its source. Its last step,
 `fast-artifact-bench github`, reads the clock marks and, from GitHub, the artifacts' sizes, and
 rewrites the table above, `results/github-<label>.md`, and the README's chart
 (`docs/bench-light.svg`, `docs/bench-dark.svg`) with its text. The rewritten files are the run's
-`results` artifact and the table is on the run's page; the files in this repository are that
-artifact, unchanged.
+`results` artifact and the table is on the run's page; the table, the results file and the chart
+in this repository are that artifact's.
 
 <!-- bench:start -->
 <!-- bench:end -->
