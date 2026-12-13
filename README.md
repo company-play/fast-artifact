@@ -1,48 +1,109 @@
 # fast-artifact
 
-Faster uploads and downloads of GitHub Actions artifacts, with zips that are smaller and that
-every existing tool still reads.
+Drop-in replacements for `actions/upload-artifact` and `actions/download-artifact` that are several
+times faster and make slightly smaller artifacts, while every artifact stays an ordinary zip that
+the stock actions, `gh run download`, the browser download and any unzip read.
 
-Status: early. The zip packer works and is measured; the upload and download commands and the
-two actions are being built.
+> **Status: early.** The packer, the unpacker, the artifact service client and the stock-action
+> input handling are built and tested. The `upload` and `download` commands that join them, and
+> the first release, are in progress. The numbers below are for the packing step.
 
-## Why
+## Benchmarks
 
-The stock `actions/upload-artifact` compresses on one thread, and the stock
-`actions/download-artifact` downloads on one connection. On a 4-CPU runner a 1 GB upload spends
-most of its time in the compressor while the network idles, and a 1 GB download runs at the
-speed of a single stream.
+Making the artifact zip, default setting against default setting: the stock action's own zip code
+(`archiver`, zlib level 6, one thread) against fast-artifact (level 7, all cores).
 
-## What it does
+| Input | Size, MiB | Stock | fast-artifact | Faster | Zip: stock | Zip: fast-artifact | Smaller |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `node_modules`, 19,907 files | 557.7 | 27.35 s | 3.62 s | **7.5x** | 174.1 | 172.7 | 0.8% |
+| System tree, 9,592 files, links followed | 2,309.1 | 117.01 s | 13.17 s | **8.9x** | 933.6 | 923.0 | 1.1% |
+| One 1 GiB tar | 1,024.0 | 41.62 s | 4.99 s | **8.3x** | 413.8 | 410.8 | 0.7% |
+| Rust build outputs, 213 files | 26.44 | 1.23 s | 0.24 s | **5.2x** | 8.56 | 8.38 | 2.1% |
+| One 512 MiB build log | 512.0 | 12.72 s | 2.49 s | **5.1x** | 95.58 | 86.11 | 9.9% |
+| 512 MiB of random bytes | 512.0 | 14.90 s | 0.10 s | **149.0x** | 512.2 | 512.0 | 0.0% |
+| One 64 MiB file | 64.00 | 2.82 s | 0.34 s | **8.2x** | 20.28 | 19.98 | 1.5% |
+| One 8 MiB file | 8.00 | 0.37 s | 0.06 s | **6.2x** | 3.58 | 3.54 | 1.1% |
+| One 1 MiB file | 1.00 | 0.08 s | 0.02 s | **5.1x** | 0.36 | 0.36 | 1.8% |
 
-- **Upload.** Files are read and compressed on every core. Each file is cut into chunks, each
+Measured on one Google Cloud `c3-standard-4` (4 vCPUs on 2 cores, 16 GB), Ubuntu 24.04, zip written
+to nowhere so no network or disk write is in the times; one run per cell. The stock download action's
+reader unpacked every fast-artifact zip above to files identical to the source.
+
+- **Where the speed comes from.** On one thread fast-artifact is already 3.2 to 3.5 times faster
+  than stock (libdeflate against zlib); the other cores give the rest.
+- **Data that does not compress** is detected by sampling and stored as it is: 0.1 s against 14.9 s.
+- **Smaller still, if you want it.** Level 9 is 1.0 to 2.0% smaller than stock (14.5% on the log)
+  and still 1.8 to 5.3 times faster.
+
+Levels, thread counts, chunk sizes and the raw rows are in
+[`bench/results/c3-standard-4-pack.md`](bench/results/c3-standard-4-pack.md).
+
+Not measured here yet: whole uploads and downloads against GitHub. For download, the stock action
+fetches on one connection; from a 4-CPU runner one connection to GitHub's artifact store gave
+14 to 19 MB/s and 32 parallel ranges gave 200 to 300 MB/s, which is what fast-artifact's download
+is built on.
+
+## Usage
+
+Once released, change the action and nothing else: the inputs and outputs are the stock ones.
+
+```yaml
+- uses: springdotnew/fast-artifact/actions/upload@v1    # was actions/upload-artifact
+  with:
+    name: build
+    path: dist/
+
+- uses: springdotnew/fast-artifact/actions/download@v1  # was actions/download-artifact
+  with:
+    name: build
+    path: dist/
+```
+
+The two can be mixed freely with the stock actions: an artifact uploaded by either is downloaded
+by either.
+
+## How it works
+
+- **Upload.** Files are read and compressed on every core. Each file is cut into 4 MiB chunks, each
   chunk is compressed on its own with libdeflate, and the chunks are joined into one ordinary
-  DEFLATE stream per file. Data that does not compress is stored without spending time on it.
-- **Download.** The artifact is fetched in parallel ranges from a queue of small chunks and
-  unpacked as it arrives.
-- **Compatibility.** The artifact stays an ordinary zip with DEFLATE entries. The stock download
-  action, `gh run download`, the browser download and any unzip read it. Artifacts made by the
-  stock upload action are read by fast-artifact's download.
+  DEFLATE stream per file. This needs one small addition to libdeflate, kept as a patch in
+  `third_party/`. The zip is written straight into parallel block uploads, with no temporary file.
+- **Download.** The zip's directory is read first, then the artifact is fetched in parallel ranges
+  and files are inflated on every core as their bytes arrive. A range that stalls is raced by a
+  second request. Each file's checksum and size are verified.
+- **Same zip format.** DEFLATE entries, zip64 where needed, UTF-8 names. Nothing a reader has to
+  know about.
+
+## Compatibility
+
+fast-artifact aims to behave exactly as the stock actions do: the same inputs and defaults, the
+same files chosen for the same `path` patterns, the same names inside the zip, the same outputs and
+log lines. The file search is tested against the stock `@actions/glob` on the same inputs, and the
+unpacker against the stock reader on the same zips. [`docs/compatibility.md`](docs/compatibility.md)
+lists every input per stock major, the stock oddities that are kept, and the few deliberate
+differences. The ones worth knowing:
+
+- Like the stock download, file permissions and modification times are not restored.
+- Unlike the stock download, each file's checksum is verified, and a zip entry that would be written
+  outside the destination is refused.
+- The zip's bytes differ from the stock action's for the same files, so `artifact-digest` differs.
+- Linux and macOS for now; Windows is not covered.
 
 ## Layout
 
 | Path | What |
 |---|---|
-| `crates/libdeflate-chunk-sys` | The bundled libdeflate with the chunk addition |
-| `crates/pardeflate` | Safe chunk compression, inflate and CRC-32 |
-| `crates/zipfmt` | The zip records, written front to back, zip64 included |
-| `crates/pack` | Files into a zip on every core |
-| `crates/unpack` | A zip behind range reads into a directory, fetched and inflated in parallel, as the stock download unpacks it |
+| `actions/upload`, `actions/download` | The two actions: a few lines of JavaScript that start the binary |
 | `crates/cli` | The `fast-artifact` command |
-| `bench/` | Speed and size against the stock action's own zip code |
+| `crates/inputs` | The stock actions' inputs, file search, zip names, outputs and log lines |
+| `crates/pack` | Files into a zip on every core |
+| `crates/unpack` | A zip behind range reads into a directory on every core |
+| `crates/ghartifact` | The artifact service: create, finalize, list; block upload; ranged reads |
+| `crates/zipfmt` | The zip records, written and read, zip64 included |
+| `crates/pardeflate` | Chunk compression, inflate and CRC-32 over the bundled libdeflate |
+| `crates/libdeflate-chunk-sys` | The bundled libdeflate with the chunk addition |
+| `bench/` | The benchmark and its results |
 | `third_party/` | libdeflate and the patch applied to it |
-
-## Results
-
-On a 4-CPU machine, making the artifact zip is 5 to 9 times faster than the stock action and the
-zip is 0.7 to 10% smaller, default setting against default setting. The stock download action reads
-every one of them. The table per input, the levels, the thread counts and the raw rows are in
-[`bench/results/c3-standard-4-pack.md`](bench/results/c3-standard-4-pack.md).
 
 ## Building
 
@@ -51,13 +112,12 @@ cargo build --release
 cargo test
 ```
 
-## Measuring
+A C compiler is needed for the bundled libdeflate.
 
-`bench/bench.sh <repo> <work dir>` builds a set of inputs (many small files, one large file,
-build outputs, logs, random bytes, and sizes from 4 KB to 1 GB), packs each with the stock
-action's zip library and with fast-artifact, and checks that the stock download action's reader
-unpacks fast-artifact's zips to the same files.
+## Contributing
+
+See [`CONTRIBUTING.md`](CONTRIBUTING.md). Security reports: [`SECURITY.md`](SECURITY.md).
 
 ## License
 
-MIT. See `LICENSE`, and `THIRD_PARTY.md` for the code this repository bundles.
+MIT, see [`LICENSE`](LICENSE). Bundled code and its licenses are in [`THIRD_PARTY.md`](THIRD_PARTY.md).
