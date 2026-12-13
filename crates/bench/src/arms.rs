@@ -2,7 +2,7 @@
 //!
 //! Each step is started as a runner starts a JavaScript action: `node <runs.main>` with the
 //! inputs and runner variables ([`stock::Job`]). The stock arms run the pinned stock bundles;
-//! the fast-artifact arms run `actions/upload/index.js` and `actions/download/index.js` of this
+//! the fast-artifact arms run `upload/index.js` and `download/index.js` of this
 //! repository, which start the `fast-artifact` binary, so the wrapper is measured too. Every
 //! upload names the input's directory with `include-hidden-files: true` and the other inputs at
 //! their defaults.

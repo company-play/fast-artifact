@@ -21,9 +21,9 @@ cargo run --release -p bench -- --readme bench/results/<machine>.json   # rewrit
 A full run on a 4-CPU Linux machine:
 
 ```
-cargo run --release -p bench -- --machine c3-standard-4
-cargo run --release -p bench -- --machine c3-standard-4-network --model-network
-cargo run --release -p bench -- --machine c3-standard-4-pack --pack-only
+cargo run --release -p bench -- --machine linux-4cpu
+cargo run --release -p bench -- --machine linux-4cpu-network --model-network
+cargo run --release -p bench -- --machine linux-4cpu-pack --pack-only
 ```
 
 Options:
@@ -61,11 +61,11 @@ All arms of a run talk to one in-process stand-in for GitHub's artifact service
 | Arm | What runs |
 |---|---|
 | Stock upload | The stock upload action |
-| fast-artifact upload | `actions/upload/index.js`, which starts the `fast-artifact` binary, as a runner starts it |
+| fast-artifact upload | `upload/index.js`, which starts the `fast-artifact` binary, as a runner starts it |
 | Stock download of the stock artifact | The stock download action |
-| fast-artifact download of the stock artifact | `actions/download/index.js` |
+| fast-artifact download of the stock artifact | `download/index.js` |
 | Stock download of the fast-artifact artifact | The stock download action |
-| fast-artifact download of the fast-artifact artifact | `actions/download/index.js` |
+| fast-artifact download of the fast-artifact artifact | `download/index.js` |
 | Packing (`--pack-only`) | fast-artifact's packer as a library, writing to nowhere |
 
 Every upload names the input's directory with `include-hidden-files: true`; every other input is
@@ -141,43 +141,5 @@ fast-artifact's download of its own (6-7 s and 9-13 s) gave the source back byte
 all the others. The workflow is [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml) and the
 steps of both runs are in [`bench/results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
 
-### Packing alone
-
-Taken by the earlier packing-only benchmark; `results/c3-standard-4-pack.*` hold its rows.
-
 <!-- bench:start -->
-
-Making the artifact zip, default setting against default setting: the stock action's own zip code
-(`archiver`, zlib level 6, one thread) against fast-artifact (level 7, all cores).
-
-| Input | Size, MiB | Stock | fast-artifact | Faster | Zip: stock | Zip: fast-artifact | Smaller |
-|---|---:|---:|---:|---:|---:|---:|---:|
-| `node_modules`, 19,907 files | 557.7 | 27.35 s | 3.62 s | **7.5x** | 174.1 | 172.7 | 0.8% |
-| System tree, 9,592 files, links followed | 2,309.1 | 117.01 s | 13.17 s | **8.9x** | 933.6 | 923.0 | 1.1% |
-| One 1 GiB tar | 1,024.0 | 41.62 s | 4.99 s | **8.3x** | 413.8 | 410.8 | 0.7% |
-| Rust build outputs, 213 files | 26.44 | 1.23 s | 0.24 s | **5.2x** | 8.56 | 8.38 | 2.1% |
-| One 512 MiB build log | 512.0 | 12.72 s | 2.49 s | **5.1x** | 95.58 | 86.11 | 9.9% |
-| 512 MiB of random bytes | 512.0 | 14.90 s | 0.10 s | **149.0x** | 512.2 | 512.0 | 0.0% |
-| One 64 MiB file | 64.00 | 2.82 s | 0.34 s | **8.2x** | 20.28 | 19.98 | 1.5% |
-| One 8 MiB file | 8.00 | 0.37 s | 0.06 s | **6.2x** | 3.58 | 3.54 | 1.1% |
-| One 1 MiB file | 1.00 | 0.08 s | 0.02 s | **5.1x** | 0.36 | 0.36 | 1.8% |
-
-Measured on one Google Cloud `c3-standard-4` (4 vCPUs on 2 cores, 16 GB), Ubuntu 24.04, zip written
-to nowhere so no network or disk write is in the times; one run per cell. The stock download action's
-reader unpacked every fast-artifact zip above to files identical to the source.
-
-- **Where the speed comes from.** On one thread fast-artifact is already 3.2 to 3.5 times faster
-  than stock (2.0 on the log), which is libdeflate against zlib; the other cores give the rest.
-- **Data that does not compress** is detected by sampling and stored as it is: 0.1 s against 14.9 s.
-- **Smaller still, if you want it.** Level 9 is 0.9 to 2.0% smaller than stock (14.5% on the log)
-  and still 1.8 to 5.3 times faster.
-
-Levels, thread counts, chunk sizes and the raw rows are in
-[`bench/results/c3-standard-4-pack.md`](results/c3-standard-4-pack.md).
-
-Not measured here yet: whole uploads and downloads against GitHub. For download, the stock action
-fetches on one connection; from a 4-CPU runner one connection to GitHub's artifact store gave
-14 to 19 MB/s and 32 parallel ranges gave 200 to 300 MB/s, which is what fast-artifact's download
-is built on.
-
 <!-- bench:end -->

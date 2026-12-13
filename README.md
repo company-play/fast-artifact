@@ -15,13 +15,13 @@ faster, slightly smaller artifacts, and still an ordinary zip that the stock act
 
 ```diff
 - - uses: actions/upload-artifact@v7
-+ - uses: springdotnew/fast-artifact/actions/upload@v1
++ - uses: springdotnew/fast-artifact/upload@v1
     with:
       name: build
       path: dist/
 
 - - uses: actions/download-artifact@v8
-+ - uses: springdotnew/fast-artifact/actions/download@v1
++ - uses: springdotnew/fast-artifact/download@v1
     with:
       name: build
       path: dist/

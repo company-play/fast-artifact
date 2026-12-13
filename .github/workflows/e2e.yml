@@ -30,26 +30,26 @@ jobs:
         run: target/release/fast-artifact-bench inputs --work bench-work --only node-modules,one-tar,log,random
 
       - { name: stock upload tree, uses: actions/upload-artifact@v7, with: { name: stock-tree, path: bench-work/inputs/node-modules, include-hidden-files: true } }
-      - { name: ours upload tree, uses: ./actions/upload, with: { name: ours-tree, path: bench-work/inputs/node-modules, include-hidden-files: true } }
+      - { name: ours upload tree, uses: ./upload, with: { name: ours-tree, path: bench-work/inputs/node-modules, include-hidden-files: true } }
       - { name: stock upload big, uses: actions/upload-artifact@v7, with: { name: stock-big, path: bench-work/inputs/one-tar } }
-      - { name: ours upload big, uses: ./actions/upload, with: { name: ours-big, path: bench-work/inputs/one-tar } }
+      - { name: ours upload big, uses: ./upload, with: { name: ours-big, path: bench-work/inputs/one-tar } }
       - { name: stock upload logs, uses: actions/upload-artifact@v7, with: { name: stock-logs, path: bench-work/inputs/log } }
-      - { name: ours upload logs, uses: ./actions/upload, with: { name: ours-logs, path: bench-work/inputs/log } }
+      - { name: ours upload logs, uses: ./upload, with: { name: ours-logs, path: bench-work/inputs/log } }
       - { name: stock upload random, uses: actions/upload-artifact@v7, with: { name: stock-random, path: bench-work/inputs/random } }
-      - { name: ours upload random, uses: ./actions/upload, with: { name: ours-random, path: bench-work/inputs/random } }
+      - { name: ours upload random, uses: ./upload, with: { name: ours-random, path: bench-work/inputs/random } }
 
       - { name: stock download of stock tree, uses: actions/download-artifact@v8, with: { name: stock-tree, path: out/ss/tree } }
-      - { name: ours download of stock tree, uses: ./actions/download, with: { name: stock-tree, path: out/os/tree } }
+      - { name: ours download of stock tree, uses: ./download, with: { name: stock-tree, path: out/os/tree } }
       - { name: stock download of ours tree, uses: actions/download-artifact@v8, with: { name: ours-tree, path: out/so/tree } }
-      - { name: ours download of ours tree, uses: ./actions/download, with: { name: ours-tree, path: out/oo/tree } }
+      - { name: ours download of ours tree, uses: ./download, with: { name: ours-tree, path: out/oo/tree } }
       - { name: stock download of stock big, uses: actions/download-artifact@v8, with: { name: stock-big, path: out/ss/big } }
-      - { name: ours download of stock big, uses: ./actions/download, with: { name: stock-big, path: out/os/big } }
+      - { name: ours download of stock big, uses: ./download, with: { name: stock-big, path: out/os/big } }
       - { name: stock download of ours big, uses: actions/download-artifact@v8, with: { name: ours-big, path: out/so/big } }
-      - { name: ours download of ours big, uses: ./actions/download, with: { name: ours-big, path: out/oo/big } }
+      - { name: ours download of ours big, uses: ./download, with: { name: ours-big, path: out/oo/big } }
       - { name: stock download of stock logs, uses: actions/download-artifact@v8, with: { name: stock-logs, path: out/ss/logs } }
-      - { name: ours download of ours logs, uses: ./actions/download, with: { name: ours-logs, path: out/oo/logs } }
+      - { name: ours download of ours logs, uses: ./download, with: { name: ours-logs, path: out/oo/logs } }
       - { name: stock download of stock random, uses: actions/download-artifact@v8, with: { name: stock-random, path: out/ss/random } }
-      - { name: ours download of ours random, uses: ./actions/download, with: { name: ours-random, path: out/oo/random } }
+      - { name: ours download of ours random, uses: ./download, with: { name: ours-random, path: out/oo/random } }
 
       - name: every pairing gives the source back
         run: |

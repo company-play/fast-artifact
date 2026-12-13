@@ -143,8 +143,8 @@ fn run(options: &Options) -> Result<(), Error> {
     };
     let tools = Tools {
         stock,
-        fast_upload: Action::load(&repo().join("actions/upload"))?,
-        fast_download: Action::load(&repo().join("actions/download"))?,
+        fast_upload: Action::load(&repo().join("upload"))?,
+        fast_download: Action::load(&repo().join("download"))?,
         fast_artifact: binary,
         measurer: std::env::current_exe().map_err(|error| Error::Program(format!("finding this program failed: {error}")))?,
     };

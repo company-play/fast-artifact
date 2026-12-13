@@ -13,23 +13,31 @@ function fail(message) {
   process.exit(1)
 }
 
-// The binary: FAST_ARTIFACT_BIN if set, else fast-artifact on PATH; null when neither is there.
+// The binary this release carries for this machine, beside the action: dist/fast-artifact-<os>-<cpu>.
+const bundled = path.join(__dirname, '..', 'dist', `fast-artifact-${process.platform}-${process.arch}`)
+
+// Whether `file` is a program this step can run.
+function runnable(file) {
+  try {
+    fs.accessSync(file, fs.constants.X_OK)
+    return fs.statSync(file).isFile()
+  } catch {
+    return false
+  }
+}
+
+// The binary: FAST_ARTIFACT_BIN if set, else the one this release carries, else fast-artifact on
+// PATH; null when none is there.
 function locate() {
   if (process.env.FAST_ARTIFACT_BIN) {
     return process.env.FAST_ARTIFACT_BIN
   }
+  if (runnable(bundled)) {
+    return bundled
+  }
   for (const dir of (process.env.PATH || '').split(path.delimiter)) {
-    if (!dir) {
-      continue
-    }
-    const candidate = path.join(dir, 'fast-artifact')
-    try {
-      fs.accessSync(candidate, fs.constants.X_OK)
-      if (fs.statSync(candidate).isFile()) {
-        return candidate
-      }
-    } catch {
-      // Not here; try the next directory.
+    if (dir && runnable(path.join(dir, 'fast-artifact'))) {
+      return path.join(dir, 'fast-artifact')
     }
   }
   return null
@@ -38,8 +46,8 @@ function locate() {
 const binary = locate()
 if (!binary) {
   fail(
-    'The fast-artifact binary was not found. It is looked for at the path in FAST_ARTIFACT_BIN, ' +
-      `then as fast-artifact in each directory of PATH (${process.env.PATH || ''}).`
+    `fast-artifact has no binary for ${process.platform} ${process.arch} in this release (${bundled} is not there). ` +
+      'It is also looked for at the path in FAST_ARTIFACT_BIN and as fast-artifact in each directory of PATH.'
   )
 }
 const run = spawnSync(binary, ['upload'], {stdio: 'inherit', env: process.env})

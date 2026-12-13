@@ -14,7 +14,7 @@
 
 | Path | What |
 |---|---|
-| `actions/upload`, `actions/download` | The two actions: a few lines of JavaScript that start the binary |
+| `upload`, `download` | The two actions: a few lines of JavaScript that start the binary a release carries in `dist/` |
 | `crates/cli` | The `fast-artifact` command |
 | `crates/inputs` | The stock actions' inputs, file search, zip names, outputs and log lines |
 | `crates/pack` | Files into a zip on every core |

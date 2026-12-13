@@ -1,6 +1,6 @@
 # Compatibility with the stock actions
 
-fast-artifact's two actions, `actions/upload` and `actions/download`, take the inputs and give
+fast-artifact's two actions, `upload` and `download`, take the inputs and give
 the outputs of `actions/upload-artifact` and `actions/download-artifact`, choose the same
 files, name them the same in the zip and pick the same artifacts. The rules live in
 `crates/inputs`; `crates/inputs/tests/stock.rs` checks the search, the zip names and the
