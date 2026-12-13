@@ -812,6 +812,7 @@ dependencies = [
  "pack",
  "pardeflate",
  "sha2",
+ "stock",
  "thiserror",
  "zipfmt",
 ]
