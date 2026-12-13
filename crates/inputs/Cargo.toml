@@ -1,0 +1,13 @@
+[package]
+name = "inputs"
+description = "What the stock artifact actions do with their inputs: parsing, file search, zip names, selection, outputs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
