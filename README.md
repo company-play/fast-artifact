@@ -15,7 +15,7 @@ times faster, slightly smaller artifacts, and still an ordinary zip that the sto
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
-  <img src="docs/bench-light.svg" alt="Upload time, download time and artifact size for three kinds of artifact, the stock actions against fast-artifact. Test diagnostics: upload 7 s against 2, download 20 s against 5. Packages and release files: upload 4 s against 2, download 10 s against 5. Build output: upload 10 s against 3, download 11 s against 5. fast-artifact's artifacts are 0.1% to 1.0% smaller." width="900">
+  <img src="docs/bench-light.svg" alt="Upload time and download time for three kinds of artifact, the stock actions against fast-artifact. Test diagnostics: upload 7 s against 2, download 20 s against 5. Packages and release files: upload 4 s against 2, download 10 s against 5. Build output: upload 10 s against 3, download 11 s against 5." width="900">
 </picture>
 
 ```diff
