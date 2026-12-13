@@ -9,8 +9,11 @@
 //! - [`results`]: the rows written as JSON, and the machine they were taken on.
 //! - [`report`]: the Markdown report and the README's benchmark block, made from the rows.
 //! - [`measure`]: a child's wall time and peak memory.
+//! - [`github`]: one job of the `e2e` workflow, against GitHub itself, made into the published
+//!   numbers and the README's chart.
 
 pub mod arms;
+pub mod github;
 pub mod inputs;
 pub mod launcher;
 pub mod measure;
@@ -68,6 +71,18 @@ pub enum Error {
         /// The first difference.
         mismatch: tree::Mismatch,
     },
+    /// GitHub's API did not answer.
+    #[error("asking GitHub for {url} failed")]
+    Github {
+        /// The request.
+        url: String,
+        /// Why.
+        #[source]
+        source: Box<ureq::Error>,
+    },
+    /// The run is not one the report can be made from.
+    #[error("{0}")]
+    Run(String),
     /// The README has no benchmark block to rewrite.
     #[error("{0}")]
     Readme(String),

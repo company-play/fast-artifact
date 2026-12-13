@@ -47,10 +47,13 @@ pub const NAMES: [&str; 15] = [
 /// The image of `docker-image`: Node's official one, pinned by its digest.
 pub const IMAGE: &str = "node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624";
 
-/// The tag [`IMAGE`]'s digest was published under, which names the file `docker save` writes.
-pub const IMAGE_TAG: &str = "node-24";
+/// The tag [`IMAGE`]'s digest was published under.
+pub const IMAGE_NAME: &str = "node:24";
 
-/// The project `rust-target` builds: bat.
+/// The name of the project `rust-target` builds.
+pub const RUST_NAME: &str = "bat";
+
+/// Where it is.
 pub const RUST_PROJECT: &str = "https://github.com/sharkdp/bat";
 
 /// The release of [`RUST_PROJECT`] that is built.
@@ -396,7 +399,7 @@ impl Inputs {
         pull.args(["pull", "--quiet", IMAGE]);
         run(&mut pull)?;
         let mut save = Command::new("docker");
-        save.arg("save").arg("--output").arg(into.join(format!("{IMAGE_TAG}.tar"))).arg(IMAGE);
+        save.arg("save").arg("--output").arg(into.join(format!("{}.tar", IMAGE_NAME.replace(':', "-")))).arg(IMAGE);
         run(&mut save)?;
         Ok(Built::Ready(into.to_path_buf()))
     }

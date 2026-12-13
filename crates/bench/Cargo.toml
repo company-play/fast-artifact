@@ -22,6 +22,7 @@ serde.workspace = true
 serde_json.workspace = true
 tar.workspace = true
 thiserror.workspace = true
+ureq.workspace = true
 
 [dev-dependencies]
 sha2.workspace = true

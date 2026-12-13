@@ -34,7 +34,7 @@ fn mib(bytes: u64) -> String {
 }
 
 /// A count with a thousands separator.
-fn count(n: u64) -> String {
+pub(crate) fn count(n: u64) -> String {
     grouped(&n.to_string())
 }
 
@@ -58,7 +58,7 @@ fn faster(stock: f64, fast: f64) -> f64 {
 }
 
 /// How much smaller `fast` is than `stock`, in percent.
-fn smaller(stock: u64, fast: u64) -> f64 {
+pub(crate) fn smaller(stock: u64, fast: u64) -> f64 {
     if stock == 0 { 0.0 } else { (stock as f64 - fast as f64) * 100.0 / stock as f64 }
 }
 
@@ -408,13 +408,20 @@ pub fn report(rows: &[Row], json_name: &str) -> Result<String, Error> {
 /// `readme` with the text between [`START`] and [`END`] replaced by `block`; everything else is
 /// left as it is. Fails when the markers are missing, doubled or out of order.
 pub fn rewrite_readme(readme: &str, block: &str) -> Result<String, Error> {
-    let (Some(start), Some(end)) = (readme.find(START), readme.find(END)) else {
-        return Err(Error::Readme(format!("the README has no `{START}` ... `{END}` block")));
+    rewrite_block(readme, (START, END), block)
+}
+
+/// `text` with what lies between the two `marks` replaced by `block`; everything else is left as
+/// it is. Fails when a mark is missing, doubled or out of order.
+pub fn rewrite_block(text: &str, marks: (&str, &str), block: &str) -> Result<String, Error> {
+    let (first, last) = marks;
+    let (Some(start), Some(end)) = (text.find(first), text.find(last)) else {
+        return Err(Error::Readme(format!("the file has no `{first}` ... `{last}` block")));
     };
-    if readme.matches(START).count() != 1 || readme.matches(END).count() != 1 || end < start {
-        return Err(Error::Readme(format!("the README must hold one `{START}` and then one `{END}`")));
+    if text.matches(first).count() != 1 || text.matches(last).count() != 1 || end < start {
+        return Err(Error::Readme(format!("the file must hold one `{first}` and then one `{last}`")));
     }
-    let before = &readme[..start + START.len()];
-    let after = &readme[end..];
+    let before = &text[..start + first.len()];
+    let after = &text[end..];
     Ok(format!("{before}\n\n{}\n\n{after}", block.trim()))
 }

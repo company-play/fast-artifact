@@ -87,6 +87,7 @@ dependencies = [
  "stock",
  "tar",
  "thiserror",
+ "ureq",
 ]
 
 [[package]]

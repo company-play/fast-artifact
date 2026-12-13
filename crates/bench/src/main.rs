@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode};
 use bench::arms::{Lab, Tools};
 use bench::inputs::{Built, Inputs, NAMES, QUICK};
 use bench::results::{Machine, NetworkModel, Row, Setup};
-use bench::{Error, launcher, measure, report, results, tree};
+use bench::{Error, github, launcher, measure, report, results, tree};
 use stock::{Action, Stock};
 
 const USAGE: &str = "usage:
@@ -16,7 +16,8 @@ const USAGE: &str = "usage:
   fast-artifact-bench --readme <results.json> [--readme-file <bench/README.md>]
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
   fast-artifact-bench compare <source dir> <downloaded dir>...
-  fast-artifact-bench launchers";
+  fast-artifact-bench launchers
+  fast-artifact-bench github --only <input,...> --work <dir> --machine <label> --runner <words>";
 
 /// The repository the benchmark belongs to, as a whole path: the stock upload refuses a `path`
 /// with `..` in it.
@@ -41,6 +42,7 @@ struct Options {
     work: Option<PathBuf>,
     results: Option<PathBuf>,
     machine: Option<String>,
+    runner: Option<String>,
     fast_artifact: Option<PathBuf>,
     build_outputs: Option<PathBuf>,
     readme: Option<PathBuf>,
@@ -72,6 +74,7 @@ fn parse(args: &[String]) -> Result<Options, Error> {
             "--work" => options.work = Some(value()?.into()),
             "--results" => options.results = Some(value()?.into()),
             "--machine" => options.machine = Some(value()?),
+            "--runner" => options.runner = Some(value()?),
             "--fast-artifact" => options.fast_artifact = Some(value()?.into()),
             "--build-outputs" => options.build_outputs = Some(value()?.into()),
             "--readme" => options.readme = Some(value()?.into()),
@@ -208,11 +211,38 @@ fn compare(source: &Path, dests: &[String]) -> Result<(), Error> {
     Ok(())
 }
 
+/// The numbers of the e2e job this runs in, written into the repository and onto the job's page.
+fn published(options: &Options) -> Result<(), Error> {
+    let (Some(only), Some(machine), Some(runner)) = (&options.only, &options.machine, &options.runner) else {
+        return Err(Error::Usage(format!("github needs --only, --machine and --runner\n{USAGE}")));
+    };
+    let asked = github::Options {
+        repo: repo(),
+        work: inputs_of(options)?.work,
+        inputs: only.clone(),
+        machine: machine.clone(),
+        runner: runner.clone(),
+    };
+    let table = github::report(&asked)?;
+    println!("{table}");
+    if let Some(summary) = std::env::var_os("GITHUB_STEP_SUMMARY") {
+        let path = PathBuf::from(summary);
+        let mut page = std::fs::OpenOptions::new().append(true).create(true).open(&path).map_err(|source| Error::Io {
+            what: "opening",
+            path: path.clone(),
+            source,
+        })?;
+        std::io::Write::write_all(&mut page, table.as_bytes()).map_err(|source| Error::Io { what: "writing", path, source })?;
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
         Some("measure") => return measure::main(&args[1..]),
         Some("launchers") => launcher::write(&repo()),
+        Some("github") => parse(&args[1..]).and_then(|options| published(&options)),
         Some("compare") => match &args[1..] {
             [source, dests @ ..] if !dests.is_empty() => compare(Path::new(source), dests),
             _ => Err(Error::Usage(USAGE.to_owned())),

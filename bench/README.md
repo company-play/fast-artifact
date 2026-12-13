@@ -123,10 +123,13 @@ at the end of this file, between the `bench:start` and `bench:end` comment lines
 
 ## Numbers
 
-Whole steps of one job on a 4-CPU runner (Play Compute `play-4vcpu`, Ubuntu 24.04), against
-GitHub's artifact service: `actions/upload-artifact@v7` and `actions/download-artifact@v8` next to
-fast-artifact's two actions, defaults on both sides, one step at a time, on three artifacts. Times
-are the step's, as GitHub records them, to the second. Each side downloads the artifact it uploaded.
+Whole steps of one job of the [`e2e` workflow](../.github/workflows/e2e.yml) on a 4-CPU runner
+(Play Compute `play-4vcpu`, Ubuntu 24.04), against GitHub's artifact service:
+`actions/upload-artifact@v7` and `actions/download-artifact@v8` next to fast-artifact's two
+actions, defaults on both sides, one step at a time, on three artifacts. Times are the step's, as
+GitHub records them, to the second. Each side downloads the artifact it uploaded.
+
+<!-- github:start -->
 
 | Artifact | Upload: stock | fast-artifact | Download: stock | fast-artifact | Size, MiB: stock | fast-artifact | Smaller |
 |---|---:|---:|---:|---:|---:|---:|---:|
@@ -135,10 +138,27 @@ are the step's, as GitHub records them, to the second. Each side downloads the a
 | Rust build: `target/release` of bat 0.27.0; 2,447 files, 501 MiB | 22 s | 5 s | 40 s | 5 s | 181.9 | 176.3 | 3.1% |
 
 The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-21, 63 and 30 s, and fast-artifact's download of a stock artifact 7, 11 and 8 s. Every download of
-the run, in every pairing, was compared with its source and gave it back byte for byte. The
-workflow is [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml); every step and every
-artifact's size in bytes is in [`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
+21, 63 and 30 s, and fast-artifact's download of a stock artifact 7, 11 and 8 s.
+
+<!-- github:end -->
+
+Every download of the run, in every pairing, was compared with its source and gave it back byte
+for byte. Every step and every artifact's size in bytes is in
+[`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
+
+### Reproducing them
+
+```
+gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runner"
+```
+
+The job builds fast-artifact and the three inputs, runs every upload and download as a step of its
+own, one at a time, and compares every download with its source. Its last step,
+`fast-artifact-bench github`, reads the job's step times and the artifacts' sizes from GitHub and
+rewrites the table above, `results/github-<label>.md`, and the README's chart
+(`docs/bench-light.svg`, `docs/bench-dark.svg`) with its text. The rewritten files are the run's
+`results` artifact and the table is on the run's page; the files in this repository are that
+artifact, unchanged.
 
 <!-- bench:start -->
 <!-- bench:end -->
