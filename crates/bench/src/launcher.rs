@@ -102,23 +102,20 @@ pub fn entry(action: &str) -> String {
 /// Where this repository's files are read from in a release repository's README.
 const RAW: &str = "https://raw.githubusercontent.com/company-play/fast-artifact/main";
 
-/// The README of `action`'s release repository: Play Compute's mark as a link, the chart with
-/// `chart` as its text, and the line to change.
+/// The README of `action`'s release repository: the chart with `chart` as its text, then the
+/// title and the line to change.
 fn readme(action: &str, chart: &str) -> String {
     let name = repository(action);
     let stock = if action == "upload" { "actions/upload-artifact@v7" } else { "actions/download-artifact@v8" };
     let version = env!("CARGO_PKG_VERSION");
     let source = format!("https://github.com/{OWNER}/fast-artifact");
     format!(
-        "<p align=\"center\">\n  <a href=\"https://compute.play.fast\">\n    <picture>\n      \
-         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/play-compute-dark.svg\">\n      \
-         <img src=\"{RAW}/docs/play-compute-light.svg\" alt=\"Play Compute\" width=\"172\">\n    </picture>\n  </a>\n</p>\n\n\
+        "<a href=\"{source}/blob/main/bench/README.md#numbers\">\n  <picture>\n    \
+         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/bench-dark.svg\">\n    \
+         <img src=\"{RAW}/docs/bench-light.svg\" alt=\"{chart}\" width=\"900\">\n  </picture>\n</a>\n\n\
          # {name}\n\n\
          A drop-in replacement for `actions/{name}`, several times faster: the same inputs, the same\n\
          outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
-         <a href=\"{source}/blob/main/bench/README.md#numbers\">\n  <picture>\n    \
-         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/bench-dark.svg\">\n    \
-         <img src=\"{RAW}/docs/bench-light.svg\" alt=\"{chart}\" width=\"900\">\n  </picture>\n</a>\n\n\
          ```diff\n- - uses: {stock}\n+ - uses: {OWNER}/{name}@v{version}\n```\n\n\
          This repository is a release of [fast-artifact]({source}): the\n\
          action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
@@ -201,7 +198,11 @@ mod tests {
             assert!(readme.contains(&format!("+ - uses: company-play/{name}@v{}\n", env!("CARGO_PKG_VERSION"))), "{readme}");
             let chart = github::read_chart_text(&fs::read_to_string(repo.join("README.md")).unwrap()).unwrap().to_owned();
             assert!(readme.contains(&format!("{RAW}/docs/bench-light.svg\" alt=\"{chart}\"")), "{readme}");
-            assert!(readme.starts_with("<p align=\"center\">\n  <a href=\"https://compute.play.fast\">"), "{readme}");
+            assert!(
+                readme.starts_with("<a href=\"https://github.com/company-play/fast-artifact/blob/main/bench/README.md#numbers\">"),
+                "{readme}"
+            );
+            assert!(!readme.contains("play-compute-light.svg"), "{readme}");
         }
         fs::remove_dir_all(&out).unwrap();
         assert!(matches!(release(&repo, &out, &[]), Err(Error::Usage(_))));

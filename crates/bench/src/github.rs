@@ -364,15 +364,26 @@ fn bar(x: f64, y: f64, width: f64, color: &str) -> String {
     )
 }
 
+/// The weight of fast-artifact's name in the legend.
+const NAME_WEIGHT: u16 = 700;
+/// The weight of fast-artifact's times.
+const VALUE_WEIGHT: u16 = 600;
+
+/// The weight attribute of a side's text: fast-artifact's is `heavy`, the stock side's the default.
+fn weight(side: usize, heavy: u16) -> String {
+    if side == 1 { format!(" font-weight=\"{heavy}\"") } else { String::new() }
+}
+
 /// The chart in one theme: a row an input, a panel for uploads and one for downloads, a bar a side.
 fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
     let mut o = Vec::new();
     let mut x = LABELS;
     for (side, (_, name)) in SIDES.iter().enumerate() {
         o.push(format!(
-            "<rect x=\"{x}\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\" fill=\"{}\"/><text x=\"{}\" y=\"18.5\" font-size=\"12.5\" fill=\"{}\">{name}</text>",
+            "<rect x=\"{x}\" y=\"8\" width=\"12\" height=\"12\" rx=\"2\" fill=\"{}\"/><text x=\"{}\" y=\"18.5\" font-size=\"12.5\"{} fill=\"{}\">{name}</text>",
             theme.fills[side],
             x + 18.0,
+            weight(side, NAME_WEIGHT),
             theme.ink,
         ));
         x += 18.0 + 6.6 * name.len() as f64 + 28.0;
@@ -406,7 +417,7 @@ fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
         let step = tick(peak);
         let last = step * (peak / step).ceil().max(1.0);
         let place = |value: f64| PLOT * value / last;
-        o.push(format!("<text x=\"{x0}\" y=\"52\" font-size=\"13.5\" font-weight=\"600\" fill=\"{}\">{title}</text>", theme.ink));
+        o.push(format!("<text x=\"{x0}\" y=\"52\" font-size=\"16\" font-weight=\"600\" fill=\"{}\">{title}</text>", theme.ink));
         let mut mark = 0.0;
         while mark <= last {
             let x = x0 + place(mark);
@@ -429,9 +440,10 @@ fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
                 let by = y + PITCH * side as f64;
                 o.push(bar(x0, by, place(value), theme.fills[side]));
                 o.push(format!(
-                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{}\">{value:.2} s</text>",
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\"{} fill=\"{}\">{value:.2} s</text>",
                     x0 + place(value).max(1.5) + 5.0,
                     by + 11.0,
+                    weight(side, VALUE_WEIGHT),
                     theme.ink
                 ));
             }
