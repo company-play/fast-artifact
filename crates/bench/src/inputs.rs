@@ -1,0 +1,347 @@
+//! The inputs: each a directory under the work directory, built once and kept.
+//!
+//! | Name | What |
+//! |---|---|
+//! | `node-modules` | `npm install` of [`NPM_PACKAGES`], as published by [`NPM_BEFORE`] |
+//! | `system-tree` | `/usr/lib` and `/usr/share` copied up to 1 GiB, links kept, dangling ones dropped; Linux only |
+//! | `one-tar` | `system-tree` as one tar file |
+//! | `build-outputs` | this repository's `target/release`, or a named directory |
+//! | `log` | 512 MiB of build-log-like text from a fixed seed |
+//! | `random` | 512 MiB from a fixed-seed generator |
+//! | `file-4k` to `file-512m` | the first 4 KiB, 1, 8, 64 and 512 MiB of the tar, one file each |
+//!
+//! With a cap (`--quick`) every input holds at most that many bytes of files and lives in a
+//! directory of its own; ladder files larger than the cap are skipped. An input is built in a
+//! `.partial` directory and renamed into place when whole.
+
+use std::fs::{self, File};
+use std::io::{self, BufWriter, Read, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use crate::{Error, io};
+
+/// Every input, in the order they are run.
+pub const NAMES: [&str; 11] =
+    ["node-modules", "system-tree", "one-tar", "build-outputs", "log", "random", "file-4k", "file-1m", "file-8m", "file-64m", "file-512m"];
+
+/// The packages of `node-modules`, pinned.
+pub const NPM_PACKAGES: [&str; 9] = [
+    "typescript@7.0.2",
+    "webpack@5.113.0",
+    "react@19.3.1",
+    "react-dom@19.3.1",
+    "next@16.5.1",
+    "eslint@10.17.0",
+    "prettier@3.10.2",
+    "@babel/core@8.1.7",
+    "jest@30.5.2",
+];
+
+/// Dependencies of [`NPM_PACKAGES`] resolve to what was published before this date, so the
+/// tree is the same every time.
+pub const NPM_BEFORE: &str = "2026-12-13";
+
+/// The size of `log` and `random` without a cap.
+pub const BIG: u64 = 512 << 20;
+
+/// The most the system tree copies without a cap.
+pub const SYSTEM_TREE: u64 = 1 << 30;
+
+/// The cap `--quick` sets.
+pub const QUICK: u64 = 16 << 20;
+
+/// The seed of `log`.
+pub const LOG_SEED: u64 = 7;
+
+/// The seed of `random`.
+pub const RANDOM_SEED: u64 = 0x5eed;
+
+/// The ladder: input name and size.
+const LADDER: [(&str, u64); 5] =
+    [("file-4k", 4 << 10), ("file-1m", 1 << 20), ("file-8m", 8 << 20), ("file-64m", 64 << 20), ("file-512m", 512 << 20)];
+
+/// splitmix64: a small generator whose output depends only on its seed.
+#[derive(Clone, Debug)]
+pub struct Rng(u64);
+
+impl Rng {
+    /// A generator from `seed`.
+    pub fn new(seed: u64) -> Self {
+        Self(seed)
+    }
+
+    /// The next 64 bits.
+    pub fn next_u64(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        let mut z = self.0;
+        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+        z ^ (z >> 31)
+    }
+
+    /// A number below `bound`.
+    pub fn below(&mut self, bound: u64) -> u64 {
+        self.next_u64() % bound
+    }
+}
+
+/// Writes `size` bytes from a generator seeded with `seed`.
+pub fn write_random(out: &mut impl Write, size: u64, seed: u64) -> io::Result<()> {
+    let mut rng = Rng::new(seed);
+    let mut buffer = vec![0u8; 1 << 20];
+    let mut left = size;
+    while left > 0 {
+        for word in buffer.chunks_mut(8) {
+            word.copy_from_slice(&rng.next_u64().to_le_bytes()[..word.len()]);
+        }
+        let take = left.min(buffer.len() as u64) as usize;
+        out.write_all(&buffer[..take])?;
+        left -= take as u64;
+    }
+    Ok(())
+}
+
+/// Writes exactly `size` bytes of build-log-like lines from a generator seeded with `seed`;
+/// the last line is cut where the size ends.
+pub fn write_log(out: &mut impl Write, size: u64, seed: u64) -> io::Result<()> {
+    const LEVELS: [&str; 4] = ["INFO", "DEBUG", "WARN", "ERROR"];
+    let mut rng = Rng::new(seed);
+    let mut written = 0u64;
+    let mut line = String::new();
+    let mut n = 0u64;
+    while written < size {
+        n += 1;
+        line.clear();
+        use std::fmt::Write as _;
+        let _ = writeln!(
+            line,
+            "2026-12-13T09:{:02}:{:02}.{:03}Z {} step {}: compiled module_{} in {} ms ({} of 4000000)",
+            n / 60 % 60,
+            n % 60,
+            rng.below(1000),
+            LEVELS[rng.below(4) as usize],
+            n % 97,
+            rng.below(5000),
+            rng.below(9000),
+            n
+        );
+        let take = (line.len() as u64).min(size - written) as usize;
+        out.write_all(&line.as_bytes()[..take])?;
+        written += take as u64;
+    }
+    Ok(())
+}
+
+/// How an input came out.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Built {
+    /// The directory to upload.
+    Ready(PathBuf),
+    /// Not made on this machine, and why.
+    Skipped(String),
+}
+
+/// Where inputs are built and from what.
+#[derive(Clone, Debug)]
+pub struct Inputs {
+    /// The work directory; inputs go in `inputs/`, or `inputs-quick/` with a cap.
+    pub work: PathBuf,
+    /// The most bytes of files an input holds, or `None` for the full sizes.
+    pub cap: Option<u64>,
+    /// The directory `build-outputs` copies.
+    pub build_outputs: PathBuf,
+}
+
+impl Inputs {
+    fn dir(&self, name: &str) -> PathBuf {
+        self.work.join(if self.cap.is_some() { "inputs-quick" } else { "inputs" }).join(name)
+    }
+
+    /// The input `name`, built unless already there.
+    pub fn get(&self, name: &str) -> Result<Built, Error> {
+        let dir = self.dir(name);
+        if dir.is_dir() {
+            return Ok(Built::Ready(dir));
+        }
+        let partial = dir.with_extension("partial");
+        if partial.exists() {
+            fs::remove_dir_all(&partial).map_err(io("removing", &partial))?;
+        }
+        fs::create_dir_all(&partial).map_err(io("creating", &partial))?;
+        let made = match name {
+            "node-modules" => self.node_modules(&partial),
+            "system-tree" => self.system_tree(&partial),
+            "one-tar" => self.one_tar(&partial),
+            "build-outputs" => self.copy(&self.build_outputs, &partial.join("release")),
+            "log" => generate(&partial.join("build.log"), |out| write_log(out, self.cap.unwrap_or(BIG), LOG_SEED)),
+            "random" => generate(&partial.join("random.bin"), |out| write_random(out, self.cap.unwrap_or(BIG), RANDOM_SEED)),
+            _ => match LADDER.iter().find(|(rung, _)| *rung == name) {
+                Some((_, size)) => self.rung(*size, &partial),
+                None => Err(Error::Usage(format!("no input is called {name}; the inputs are {}", NAMES.join(", ")))),
+            },
+        };
+        match made {
+            Ok(Built::Ready(_)) => {
+                fs::rename(&partial, &dir).map_err(io("renaming", &partial))?;
+                Ok(Built::Ready(dir))
+            }
+            other => {
+                fs::remove_dir_all(&partial).map_err(io("removing", &partial))?;
+                other
+            }
+        }
+    }
+
+    fn node_modules(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match (Self { cap: None, ..self.clone() }).get("node-modules")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        fs::write(into.join("package.json"), "{\"name\": \"bench-input\", \"private\": true}\n").map_err(io("writing", into))?;
+        let mut npm = Command::new("npm");
+        npm.current_dir(into).args(["install", "--no-audit", "--no-fund", "--silent", "--before", NPM_BEFORE]).args(NPM_PACKAGES);
+        run(&mut npm)?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    fn system_tree(&self, into: &Path) -> Result<Built, Error> {
+        if !cfg!(target_os = "linux") {
+            return Ok(Built::Skipped("the system tree is Linux's /usr, so it is made on Linux only".to_owned()));
+        }
+        let mut budget = self.cap.unwrap_or(SYSTEM_TREE);
+        for top in ["/usr/lib", "/usr/share"] {
+            let target = into.join(top.trim_start_matches('/'));
+            if copy_tree(Path::new(top), &target, &mut budget)? {
+                break;
+            }
+        }
+        drop_dangling(into)?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    fn one_tar(&self, into: &Path) -> Result<Built, Error> {
+        let tree = match self.get("system-tree")? {
+            Built::Ready(tree) => tree,
+            Built::Skipped(why) => return Ok(Built::Skipped(format!("it is made of the system tree: {why}"))),
+        };
+        let path = into.join("usr.tar");
+        let file = File::create(&path).map_err(io("creating", &path))?;
+        let mut builder = tar::Builder::new(BufWriter::new(file));
+        builder.follow_symlinks(false);
+        builder.append_dir_all(".", &tree).map_err(io("writing", &path))?;
+        builder.into_inner().and_then(|mut out| out.flush()).map_err(io("writing", &path))?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    fn rung(&self, size: u64, into: &Path) -> Result<Built, Error> {
+        if self.cap.is_some_and(|cap| size > cap) {
+            return Ok(Built::Skipped(format!("{size} bytes is over the cap")));
+        }
+        let tar = match self.get("one-tar")? {
+            Built::Ready(dir) => dir.join("usr.tar"),
+            Built::Skipped(why) => return Ok(Built::Skipped(format!("it is cut from the tar: {why}"))),
+        };
+        let have = fs::metadata(&tar).map_err(io("reading", &tar))?.len();
+        if have < size {
+            return Ok(Built::Skipped(format!("the tar holds {have} bytes, fewer than {size}")));
+        }
+        let source = File::open(&tar).map_err(io("reading", &tar))?;
+        generate(&into.join("part.tar"), |out| io::copy(&mut source.take(size), out).map(drop))
+    }
+
+    fn copy(&self, from: &Path, into: &Path) -> Result<Built, Error> {
+        if !from.is_dir() {
+            return Ok(Built::Skipped(format!("{} is not a directory; build it first or name one", from.display())));
+        }
+        let mut budget = self.cap.unwrap_or(u64::MAX);
+        copy_tree(from, into, &mut budget)?;
+        drop_dangling(into)?;
+        Ok(Built::Ready(into.parent().unwrap_or(into).to_path_buf()))
+    }
+}
+
+/// Writes one file at `path` with `fill`; the input is the file's directory.
+fn generate(path: &Path, fill: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>) -> Result<Built, Error> {
+    let file = File::create(path).map_err(io("creating", path))?;
+    let mut out = BufWriter::with_capacity(1 << 20, file);
+    fill(&mut out).and_then(|()| out.flush()).map_err(io("writing", path))?;
+    Ok(Built::Ready(path.parent().unwrap_or(path).to_path_buf()))
+}
+
+/// A whole copy of `from` in `into`, cut to `cap` bytes of files.
+fn copy_capped(from: &Path, into: &Path, cap: u64) -> Result<Built, Error> {
+    let mut budget = cap;
+    copy_tree(from, into, &mut budget)?;
+    drop_dangling(into)?;
+    Ok(Built::Ready(into.to_path_buf()))
+}
+
+/// Copies `from` into `into` in name order, links as links, until the next file would pass
+/// `budget` bytes; what cannot be read is left out. Answers whether the budget ran out.
+fn copy_tree(from: &Path, into: &Path, budget: &mut u64) -> Result<bool, Error> {
+    fs::create_dir_all(into).map_err(io("creating", into))?;
+    let Ok(listing) = fs::read_dir(from) else { return Ok(false) };
+    let mut names: Vec<_> = listing.filter_map(Result::ok).map(|item| item.file_name()).collect();
+    names.sort();
+    for name in names {
+        let (source, target) = (from.join(&name), into.join(&name));
+        let Ok(meta) = fs::symlink_metadata(&source) else { continue };
+        if meta.is_symlink() {
+            if let Ok(link) = fs::read_link(&source) {
+                std::os::unix::fs::symlink(link, &target).map_err(io("linking", &target))?;
+            }
+        } else if meta.is_dir() {
+            if copy_tree(&source, &target, budget)? {
+                return Ok(true);
+            }
+        } else if meta.is_file() {
+            if meta.len() > *budget {
+                return Ok(true);
+            }
+            if fs::copy(&source, &target).is_ok() {
+                *budget -= meta.len();
+            } else {
+                let _ = fs::remove_file(&target);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Removes every link under `root` that leads nowhere, until none is left.
+fn drop_dangling(root: &Path) -> Result<(), Error> {
+    fn walk(dir: &Path, dropped: &mut usize) -> Result<(), Error> {
+        for item in fs::read_dir(dir).map_err(io("listing", dir))? {
+            let path = item.map_err(io("listing", dir))?.path();
+            let meta = fs::symlink_metadata(&path).map_err(io("reading", &path))?;
+            if meta.is_symlink() {
+                if fs::metadata(&path).is_err() {
+                    fs::remove_file(&path).map_err(io("removing", &path))?;
+                    *dropped += 1;
+                }
+            } else if meta.is_dir() {
+                walk(&path, dropped)?;
+            }
+        }
+        Ok(())
+    }
+    loop {
+        let mut dropped = 0;
+        walk(root, &mut dropped)?;
+        if dropped == 0 {
+            return Ok(());
+        }
+    }
+}
+
+/// Runs `command` to its end; fails unless it succeeds.
+pub(crate) fn run(command: &mut Command) -> Result<(), Error> {
+    let status = command.status().map_err(|error| Error::Program(format!("{command:?} did not start: {error}")))?;
+    if !status.success() {
+        return Err(Error::Program(format!("{command:?} failed: {status}")));
+    }
+    Ok(())
+}

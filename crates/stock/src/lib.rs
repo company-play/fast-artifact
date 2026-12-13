@@ -177,7 +177,7 @@ pub fn node_version() -> Option<String> {
 }
 
 /// Both pinned actions, ready to run.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Stock {
     /// [`UPLOAD`].
     pub upload: Action,
