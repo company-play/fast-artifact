@@ -26,6 +26,7 @@ jobs:
           export PATH="$HOME/.cargo/bin:$PATH"
           cargo build --release -q -p fast-artifact -p bench
           "$FAST_ARTIFACT_BIN" --version; nproc
+          target/release/fast-artifact-bench launchers
       - name: inputs
         run: target/release/fast-artifact-bench inputs --work bench-work --only node-modules,one-tar,log,random
 

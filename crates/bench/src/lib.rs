@@ -12,6 +12,7 @@
 
 pub mod arms;
 pub mod inputs;
+pub mod launcher;
 pub mod measure;
 pub mod report;
 pub mod results;

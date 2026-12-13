@@ -6,7 +6,7 @@ use std::process::{Command, ExitCode};
 use bench::arms::{Lab, Tools};
 use bench::inputs::{Built, Inputs, NAMES, QUICK};
 use bench::results::{Machine, NetworkModel, Row, Setup};
-use bench::{Error, measure, report, results, tree};
+use bench::{Error, launcher, measure, report, results, tree};
 use stock::{Action, Stock};
 
 const USAGE: &str = "usage:
@@ -15,7 +15,8 @@ const USAGE: &str = "usage:
       [--results <dir>] [--machine <name>] [--fast-artifact <binary>] [--build-outputs <dir>]
   fast-artifact-bench --readme <results.json> [--readme-file <bench/README.md>]
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
-  fast-artifact-bench compare <source dir> <downloaded dir>...";
+  fast-artifact-bench compare <source dir> <downloaded dir>...
+  fast-artifact-bench launchers";
 
 /// The repository the benchmark belongs to, as a whole path: the stock upload refuses a `path`
 /// with `..` in it.
@@ -141,6 +142,7 @@ fn run(options: &Options) -> Result<(), Error> {
         modelled_network: options.network.is_some(),
         network: options.network,
     };
+    launcher::write(&repo())?;
     let tools = Tools {
         stock,
         fast_upload: Action::load(&repo().join("upload"))?,
@@ -210,6 +212,7 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let done = match args.first().map(String::as_str) {
         Some("measure") => return measure::main(&args[1..]),
+        Some("launchers") => launcher::write(&repo()),
         Some("compare") => match &args[1..] {
             [source, dests @ ..] if !dests.is_empty() => compare(Path::new(source), dests),
             _ => Err(Error::Usage(USAGE.to_owned())),
