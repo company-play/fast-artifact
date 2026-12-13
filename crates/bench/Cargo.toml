@@ -20,7 +20,6 @@ stock = { path = "../stock" }
 nix = { version = "0.31", default-features = false, features = ["hostname", "resource"] }
 serde.workspace = true
 serde_json.workspace = true
-flate2.workspace = true
 tar.workspace = true
 thiserror.workspace = true
 

@@ -9,13 +9,13 @@
 
 # fast-artifact
 
-Drop-in replacements for `actions/upload-artifact` and `actions/download-artifact`: two to four
+Drop-in replacements for `actions/upload-artifact` and `actions/download-artifact`: two to ten
 times faster, slightly smaller artifacts, and still an ordinary zip that the stock actions,
 `gh run download` and the browser read.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
-  <img src="docs/bench-light.svg" alt="Upload time and download time for three kinds of artifact, the stock actions against fast-artifact. Test diagnostics: upload 7 s against 2, download 20 s against 5. Packages and release files: upload 4 s against 2, download 10 s against 5. Build output: upload 10 s against 3, download 11 s against 5." width="900">
+  <img src="docs/bench-light.svg" alt="Upload time and download time for three artifacts, the stock actions against fast-artifact. A Playwright report with a test log, 164 MiB: upload 7 s against 3, download 19 s against 6. A docker save of node:24, 1.1 GiB: upload 41 s against 7, download 93 s against 9. The target/release of bat 0.27.0, 501 MiB: upload 22 s against 5, download 40 s against 5." width="900">
 </picture>
 
 ```diff

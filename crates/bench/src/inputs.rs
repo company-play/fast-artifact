@@ -26,12 +26,10 @@ use std::process::Command;
 use crate::{Error, io};
 
 /// Every input, in the order they are run.
-pub const NAMES: [&str; 17] = [
+pub const NAMES: [&str; 15] = [
     "diagnostics",
     "docker-image",
     "rust-target",
-    "packages",
-    "build-output",
     "node-modules",
     "system-tree",
     "one-tar",
@@ -151,12 +149,6 @@ pub const TEST_LOG: u64 = 64 << 20;
 
 /// The seed of the test log in `diagnostics`.
 pub const TEST_LOG_SEED: u64 = 11;
-
-/// The built directories `build-output` takes from `node-modules`, each with its name there.
-const BUILT: [(&str, &str); 2] = [("next/dist", "next"), ("typescript/lib", "typescript")];
-
-/// The binaries `build-output` and `packages` take from the build outputs' directory.
-const BINARIES: [&str; 2] = ["fast-artifact", "fast-artifact-bench"];
 
 /// The size of `log` and `random` without a cap.
 pub const BIG: u64 = 512 << 20;
@@ -292,10 +284,8 @@ impl Inputs {
             "build-outputs" => self.copy(&self.build_outputs, &partial.join("release")),
             "playwright" => self.playwright(&partial),
             "diagnostics" => self.diagnostics(&partial),
-            "packages" => self.packages(&partial),
             "docker-image" => self.docker_image(&partial),
             "rust-target" => self.rust_target(&partial),
-            "build-output" => self.build_output(&partial),
             "log" => generate(&partial.join("build.log"), |out| write_log(out, self.cap.unwrap_or(BIG), LOG_SEED)),
             "random" => generate(&partial.join("random.bin"), |out| write_random(out, self.cap.unwrap_or(BIG), RANDOM_SEED)),
             _ => match LADDER.iter().find(|(rung, _)| *rung == name) {
@@ -375,11 +365,6 @@ impl Inputs {
         (Self { cap: None, ..self.clone() }).get(name)
     }
 
-    /// The binaries of [`BINARIES`] that the build outputs' directory holds.
-    fn binaries(&self) -> Vec<PathBuf> {
-        BINARIES.iter().map(|name| self.build_outputs.join(name)).filter(|path| path.is_file()).collect()
-    }
-
     fn diagnostics(&self, into: &Path) -> Result<Built, Error> {
         if let Some(cap) = self.cap {
             return match self.full("diagnostics")? {
@@ -396,31 +381,6 @@ impl Inputs {
         let logs = into.join("logs");
         fs::create_dir_all(&logs).map_err(io("creating", &logs))?;
         generate(&logs.join("test.log"), |out| write_log(out, TEST_LOG, TEST_LOG_SEED))?;
-        Ok(Built::Ready(into.to_path_buf()))
-    }
-
-    fn packages(&self, into: &Path) -> Result<Built, Error> {
-        if let Some(cap) = self.cap {
-            return match self.full("packages")? {
-                Built::Ready(source) => copy_capped(&source, into, cap),
-                skipped @ Built::Skipped(_) => Ok(skipped),
-            };
-        }
-        let binaries = self.binaries();
-        if binaries.is_empty() {
-            return Ok(Built::Skipped(format!("{} holds no built binary; build it first or name one", self.build_outputs.display())));
-        }
-        let mut pack = Command::new("npm");
-        pack.current_dir(into).args(["pack", "--silent", "--pack-destination", "."]).args(NPM_PACKAGES);
-        run(&mut pack)?;
-        let archive = into.join(format!("fast-artifact-{}.tar.gz", env!("CARGO_PKG_VERSION")));
-        let file = File::create(&archive).map_err(io("creating", &archive))?;
-        let mut tar = tar::Builder::new(flate2::write::GzEncoder::new(file, flate2::Compression::default()));
-        for binary in &binaries {
-            let name = binary.file_name().unwrap_or_default();
-            tar.append_path_with_name(binary, name).map_err(io("writing", &archive))?;
-        }
-        tar.into_inner().and_then(flate2::write::GzEncoder::finish).map_err(io("writing", &archive))?;
         Ok(Built::Ready(into.to_path_buf()))
     }
 
@@ -474,35 +434,6 @@ impl Inputs {
         let mut all = u64::MAX;
         copy_tree(&release, &into.join("release"), &mut all)?;
         fs::remove_dir_all(&project).map_err(io("removing", &project))?;
-        Ok(Built::Ready(into.to_path_buf()))
-    }
-
-    fn build_output(&self, into: &Path) -> Result<Built, Error> {
-        if let Some(cap) = self.cap {
-            return match self.full("build-output")? {
-                Built::Ready(source) => copy_capped(&source, into, cap),
-                skipped @ Built::Skipped(_) => Ok(skipped),
-            };
-        }
-        let binaries = self.binaries();
-        if binaries.is_empty() {
-            return Ok(Built::Skipped(format!("{} holds no built binary; build it first or name one", self.build_outputs.display())));
-        }
-        let modules = match self.full("node-modules")? {
-            Built::Ready(modules) => modules.join("node_modules"),
-            Built::Skipped(why) => return Ok(Built::Skipped(format!("it takes built packages from node-modules: {why}"))),
-        };
-        let mut all = u64::MAX;
-        for (from, name) in BUILT {
-            copy_tree(&modules.join(from), &into.join("dist").join(name), &mut all)?;
-        }
-        let bin = into.join("bin");
-        fs::create_dir_all(&bin).map_err(io("creating", &bin))?;
-        for binary in &binaries {
-            let target = bin.join(binary.file_name().unwrap_or_default());
-            fs::copy(binary, &target).map_err(io("copying", &target))?;
-        }
-        drop_dangling(into)?;
         Ok(Built::Ready(into.to_path_buf()))
     }
 

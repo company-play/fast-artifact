@@ -86,9 +86,7 @@ Built under `--work` on first use and kept.
 
 | Input | What |
 |---|---|
-| `diagnostics` | What a failed test run uploads: the `playwright` report (below) and a 64 MiB test log |
-| `packages` | What a release uploads: the nine npm packages as `npm pack` writes them (`.tgz`), and this repository's binaries as a `.tar.gz` |
-| `build-output` | What a build uploads: the `dist` of `next` and the `lib` of `typescript` from `node-modules` (JavaScript, type files, source maps), and this repository's binaries |
+| `diagnostics` | The `playwright` report (below) and a 64 MiB test log |
 | `docker-image` | Node's official image (`node:24`, pinned by digest) as `docker save` writes it: one tar; needs Docker |
 | `rust-target` | The `target/release` that `cargo build --release` leaves of bat 0.27.0 |
 | `node-modules` | `npm install` of nine common packages at pinned versions, their dependencies as published before a fixed date |
@@ -127,20 +125,20 @@ at the end of this file, between the `bench:start` and `bench:end` comment lines
 
 Whole steps of one job on a 4-CPU runner (Play Compute `play-4vcpu`, Ubuntu 24.04), against
 GitHub's artifact service: `actions/upload-artifact@v7` and `actions/download-artifact@v8` next to
-fast-artifact's two actions, defaults on both sides, on three kinds of artifact. Times are the
-step's, as GitHub records them, to the second. Each side downloads the artifact it uploaded.
+fast-artifact's two actions, defaults on both sides, one step at a time, on three artifacts. Times
+are the step's, as GitHub records them, to the second. Each side downloads the artifact it uploaded.
 
 | Artifact | Upload: stock | fast-artifact | Download: stock | fast-artifact | Size, MiB: stock | fast-artifact | Smaller |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Test and failure diagnostics: a report, logs, screenshots, traces; 170 files, 166 MiB | 7 s | 2 s | 20 s | 5 s | 111.5 | 110.3 | 1.0% |
-| Packages and release files: npm packages, a release archive; 10 files, 57 MiB | 4 s | 2 s | 10 s | 5 s | 56.7 | 56.6 | 0.1% |
-| Build output: `dist`, type files, source maps, binaries; 9,145 files, 199 MiB | 10 s | 3 s | 11 s | 5 s | 53.4 | 53.1 | 0.7% |
+| Playwright report and test log: the HTML report of 24 tests with traces, videos and screenshots, and a 64 MiB log; 170 files, 164 MiB | 7 s | 3 s | 19 s | 6 s | 109.5 | 108.3 | 1.0% |
+| Docker image: `docker save` of `node:24`; one tar, 1.1 GiB | 41 s | 7 s | 93 s | 9 s | 391.1 | 378.9 | 3.1% |
+| Rust build: `target/release` of bat 0.27.0; 2,447 files, 501 MiB | 22 s | 5 s | 40 s | 5 s | 181.9 | 176.3 | 3.1% |
 
 The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-19, 11 and 11 s, and fast-artifact's download of a stock artifact 5 s each. Every download of the
-run, in every pairing, was compared with its source and gave it back byte for byte. The workflow
-is [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml); every step and every artifact's
-size in bytes is in [`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
+21, 63 and 30 s, and fast-artifact's download of a stock artifact 7, 11 and 8 s. Every download of
+the run, in every pairing, was compared with its source and gave it back byte for byte. The
+workflow is [`.github/workflows/e2e.yml`](../.github/workflows/e2e.yml); every step and every
+artifact's size in bytes is in [`results/github-play-4vcpu.md`](results/github-play-4vcpu.md).
 
 <!-- bench:start -->
 <!-- bench:end -->
