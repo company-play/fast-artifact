@@ -312,6 +312,10 @@ pub fn rewrite_chart_text(readme: &str, text: &str) -> Result<String, Error> {
 /// The colors of one of the chart's two renderings.
 struct Theme {
     name: &'static str,
+    /// The page color the theme is drawn for, painted behind the chart: a picture's source
+    /// follows the system's setting, so a reader whose GitHub theme is the other one still
+    /// reads this theme's ink on this theme's surface.
+    surface: &'static str,
     ink: &'static str,
     ink2: &'static str,
     grid: &'static str,
@@ -320,8 +324,24 @@ struct Theme {
 }
 
 const THEMES: [Theme; 2] = [
-    Theme { name: "light", ink: "#191919", ink2: "#666666", grid: "#e7e7e7", axis: "#c2c2c2", fills: ["#f47230", "#257de0"] },
-    Theme { name: "dark", ink: "#efefef", ink2: "#9c9c9c", grid: "#303030", axis: "#474747", fills: ["#e76624", "#338ced"] },
+    Theme {
+        name: "light",
+        surface: "#ffffff",
+        ink: "#191919",
+        ink2: "#666666",
+        grid: "#e7e7e7",
+        axis: "#c2c2c2",
+        fills: ["#f47230", "#257de0"],
+    },
+    Theme {
+        name: "dark",
+        surface: "#0d1117",
+        ink: "#efefef",
+        ink2: "#9c9c9c",
+        grid: "#303030",
+        axis: "#474747",
+        fills: ["#e76624", "#338ced"],
+    },
 ];
 
 /// The chart's measures: its width, the labels' column, a panel's column and plot, a row's
@@ -467,8 +487,10 @@ fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
     format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {WIDTH} {height}\" width=\"{WIDTH}\" height=\"{height}\" role=\"img\" \
          font-family=\"system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif\">\n\
-         <title>fast-artifact against the stock artifact actions</title>\n<desc>{}</desc>\n{}\n</svg>\n",
+         <title>fast-artifact against the stock artifact actions</title>\n<desc>{}</desc>\n\
+         <rect width=\"{WIDTH}\" height=\"{height}\" rx=\"6\" fill=\"{}\"/>\n{}\n</svg>\n",
         xml(&chart_text(rows)),
+        theme.surface,
         o.join("\n"),
     )
 }
