@@ -1,0 +1,17 @@
+[package]
+name = "unpack"
+description = "An artifact zip behind range reads into a directory, fetched and inflated in parallel"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pardeflate = { path = "../pardeflate" }
+zipfmt = { path = "../zipfmt" }
+crossbeam-channel.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+pack = { path = "../pack" }

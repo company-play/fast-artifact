@@ -225,7 +225,7 @@ fn widen(entry: &mut Central) -> Result<(), ReadError> {
         return Ok(());
     }
     let field = extra_field(&entry.extra, ZIP64_EXTRA).ok_or(ReadError::Malformed("zip64 extra field"))?;
-    let mut values = field.chunks_exact(8).map(|bytes| u64_at(bytes, 0));
+    let mut values = field.as_chunks::<8>().0.iter().map(|word| u64::from_le_bytes(*word));
     let mut next = |is_wide: bool, value: &mut u64| -> Result<(), ReadError> {
         if is_wide {
             *value = values.next().ok_or(ReadError::Malformed("zip64 extra field"))?;
