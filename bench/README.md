@@ -139,12 +139,12 @@ downloads the artifact it uploaded.
 
 | Artifact | Upload: stock | fast-artifact | Download: stock | fast-artifact | Size, MiB: stock | fast-artifact | Smaller |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Playwright report and test log (24 tests: traces, videos, screenshots); 170 files, 170 MiB | 7.15 s | 2.95 s | 24.06 s | 6.15 s | 115.6 | 114.5 | 1.0% |
-| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 39.32 s | 6.02 s | 72.27 s | 8.96 s | 391.1 | 378.9 | 3.1% |
-| Rust build (target/release of bat 0.27.0); 2,447 files, 501 MiB | 22.73 s | 4.91 s | 32.67 s | 5.75 s | 181.9 | 176.3 | 3.1% |
+| Playwright report and test log (24 tests: traces, videos, screenshots); 170 files, 163 MiB | 6.55 s | 2.88 s | 22.38 s | 5.70 s | 109.0 | 107.9 | 1.1% |
+| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 35.01 s | 5.08 s | 65.99 s | 8.92 s | 391.1 | 378.9 | 3.1% |
+| Rust build (target/release of bat 0.27.0); 2,447 files, 501 MiB | 17.37 s | 4.07 s | 31.80 s | 5.48 s | 181.9 | 176.3 | 3.1% |
 
 The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-22.55, 72.78 and 34.78 s, and fast-artifact's download of a stock artifact 5.24, 8.64 and 7.51 s.
+20.23, 121.68 and 51.54 s, and fast-artifact's download of a stock artifact 6.05, 9.48 and 5.88 s.
 
 <!-- github:end -->
 

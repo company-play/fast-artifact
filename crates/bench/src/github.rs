@@ -245,7 +245,7 @@ pub fn table(rows: &[Measured]) -> String {
 pub fn results(rows: &[Measured], nothing: f64, options: &Options, machine: &Machine) -> String {
     let mut out = format!(
         "# Against GitHub, on `{}`\n\n\
-         One job of `.github/workflows/e2e.yml` on {} ({}, {} CPUs): fast-artifact built in the job,\n\
+         One job of `.github/workflows/e2e.yml` on {} ({}, {} CPUs): fast-artifact's released actions,\n\
          the stock actions at the releases the workflow names, defaults on both sides, one step at a time.\n\
          A step's time is from a mark before it to the mark after it, each mark a step that only writes\n\
          the clock; two marks with no step between them were {nothing:.2} s apart. Every download was\n\

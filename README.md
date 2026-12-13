@@ -15,7 +15,7 @@ times faster, slightly smaller artifacts, and still an ordinary zip that the sto
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
-  <img src="docs/bench-light.svg" alt="Upload time and download time, the stock actions against fast-artifact. Playwright report and test log (24 tests: traces, videos, screenshots; 170 MiB): upload 7.15 s against 2.95, download 24.06 s against 6.15. Docker image (docker save of node:24, one tar; 1.1 GiB): upload 39.32 s against 6.02, download 72.27 s against 8.96. Rust build (target/release of bat 0.27.0; 501 MiB): upload 22.73 s against 4.91, download 32.67 s against 5.75." width="900">
+  <img src="docs/bench-light.svg" alt="Upload time and download time, the stock actions against fast-artifact. Playwright report and test log (24 tests: traces, videos, screenshots; 163 MiB): upload 6.55 s against 2.88, download 22.38 s against 5.70. Docker image (docker save of node:24, one tar; 1.1 GiB): upload 35.01 s against 5.08, download 65.99 s against 8.92. Rust build (target/release of bat 0.27.0; 501 MiB): upload 17.37 s against 4.07, download 31.80 s against 5.48." width="900">
 </picture>
 
 ```diff
