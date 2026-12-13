@@ -7,9 +7,9 @@
 //! | `one-tar` | `system-tree` as one tar file |
 //! | `build-outputs` | this repository's `target/release`, or a named directory |
 //! | `playwright` | the HTML report of a generated Playwright suite, traces, videos and screenshots on |
-//! | `diagnostics` | what a failed test run uploads: the `playwright` report and a 64 MiB test log |
-//! | `packages` | what a release uploads: the [`NPM_PACKAGES`] as `npm pack` writes them, and this repository's binary as a `.tar.gz` |
-//! | `build-output` | what a build uploads: the `dist` of `next` and the `lib` of `typescript` from `node-modules`, and this repository's binaries |
+//! | `diagnostics` | the `playwright` report and a 64 MiB test log |
+//! | `docker-image` | [`IMAGE`] as `docker save` writes it: one tar |
+//! | `rust-target` | the `target/release` of [`RUST_PROJECT`] at [`RUST_TAG`] |
 //! | `log` | 512 MiB of build-log-like text from a fixed seed |
 //! | `random` | 512 MiB from a fixed-seed generator |
 //! | `file-4k` to `file-512m` | the first 4 KiB, 1, 8, 64 and 512 MiB of the tar, one file each |
