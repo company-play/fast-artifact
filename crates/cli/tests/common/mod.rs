@@ -18,7 +18,7 @@ use fast_artifact::{Context, Lines, Tuning};
 use ghartifact::{RestRetry, Retry, TwirpRetry};
 
 /// The clock every test runs at: 2026-12-13T12:00:00.000Z.
-pub const NOW_MS: i64 = 1_796_644_800_000;
+pub const NOW_MS: i64 = 1_797_163_200_000;
 
 fn now() -> i64 {
     NOW_MS
@@ -27,9 +27,11 @@ fn now() -> i64 {
 /// A fresh empty directory under the target's scratch space.
 pub fn scratch(name: &str) -> PathBuf {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join("cli-tests")
-        .join(format!("{name}-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("cli-tests").join(format!(
+        "{name}-{}-{}",
+        std::process::id(),
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    ));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     dir

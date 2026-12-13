@@ -110,6 +110,8 @@ pub struct Inner {
     /// The token REST calls must carry as `Authorization: token <token>`.
     pub rest_token: String,
     pub rest_calls: Vec<RestCall>,
+    /// The id handed out last; ids are never handed out twice, also after a delete.
+    last_id: u64,
     released: bool,
 }
 
@@ -188,7 +190,7 @@ impl Fake {
     /// SHA-256 of `data`; answers its id.
     pub fn add_artifact(&self, name: &str, data: Vec<u8>, content_type: &str) -> u64 {
         let mut inner = self.inner();
-        let id = next_id(&inner);
+        let id = next_id(&mut inner);
         let digest = format!("sha256:{}", hex(&Sha256::digest(&data)));
         inner.artifacts.push(Stored {
             name: name.to_owned(),
@@ -216,8 +218,9 @@ impl Drop for Fake {
 }
 
 /// The id the next finalized artifact gets.
-fn next_id(inner: &Inner) -> u64 {
-    inner.artifacts.iter().map(|a| a.id).max().unwrap_or(0) + 1
+fn next_id(inner: &mut Inner) -> u64 {
+    inner.last_id = inner.last_id.max(inner.artifacts.iter().map(|a| a.id).max().unwrap_or(0)) + 1;
+    inner.last_id
 }
 
 /// Lower-case hex.
@@ -375,7 +378,7 @@ fn twirp(state: &State, base: &str, method: &str, request: &Request) -> Answer {
             json!({"ok": true, "signed_upload_url": format!("{base}/blob/{name}?sv=1&sig=up")})
         }
         "FinalizeArtifact" => {
-            let id = next_id(&inner);
+            let id = next_id(&mut inner);
             let size = body["size"].as_str().map_or(0, |s| s.parse().expect("a numeric size"));
             let stored = Stored {
                 name,
