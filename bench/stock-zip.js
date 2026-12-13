@@ -14,5 +14,6 @@ const sink = out === '-' ? new (require('stream').Writable)({highWaterMark: 8 <<
 zip.on('error', (e) => { throw e; });
 sink.on('finish', () => console.log(JSON.stringify({stock_level: level, secs: (Date.now() - t0) / 1000, zip: out === '-' ? bytes : fs.statSync(out).size, entries: files.length})));
 zip.pipe(sink);
-for (const [src, name] of files) src ? zip.file(src, {name}) : zip.append('', {name});
+// As zip.ts does: a symbolic link is added as the file it points to.
+for (const [src, name] of files) src ? zip.file(fs.lstatSync(src).isSymbolicLink() ? fs.realpathSync(src) : src, {name}) : zip.append('', {name});
 zip.finalize();
