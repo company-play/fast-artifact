@@ -63,7 +63,7 @@ for c in tar-512mb node-modules usr-tree one-tar rust-target logs random tar-64m
   unzip -tq ours.zip > /dev/null
   rm -rf x && mkdir x
   took=$(node "$REPO/bench/stock-unzip.js" ours.zip x)
-  if diff -r --no-dereference "$dir" x > diff.txt 2>&1; then same=true; else same=false; head -5 diff.txt >&2; fi
+  if diff -r "$dir" x > diff.txt 2>&1; then same=true; else same=false; head -5 diff.txt >&2; fi
   cell "$c" "$files" "$raw" stock-reads-ours "{\"same\": $same, \"unzip\": $took}"
   rm -rf x ours.zip
 done
