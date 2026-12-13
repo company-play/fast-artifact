@@ -26,8 +26,10 @@ use std::process::Command;
 use crate::{Error, io};
 
 /// Every input, in the order they are run.
-pub const NAMES: [&str; 15] = [
+pub const NAMES: [&str; 17] = [
     "diagnostics",
+    "docker-image",
+    "rust-target",
     "packages",
     "build-output",
     "node-modules",
@@ -43,6 +45,21 @@ pub const NAMES: [&str; 15] = [
     "file-64m",
     "file-512m",
 ];
+
+/// The image of `docker-image`: PostgreSQL's official one, pinned by its digest.
+pub const IMAGE: &str = "postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328";
+
+/// The tag [`IMAGE`]'s digest was published under, which names the file `docker save` writes.
+pub const IMAGE_TAG: &str = "postgres-18.7";
+
+/// The project `rust-target` builds: ripgrep.
+pub const RUST_PROJECT: &str = "https://github.com/BurntSushi/ripgrep";
+
+/// The release of [`RUST_PROJECT`] that is built.
+pub const RUST_TAG: &str = "16.0.0";
+
+/// The commit [`RUST_TAG`] names.
+pub const RUST_COMMIT: &str = "669cb4c755db20b26c3af3d923c042ae224c7496";
 
 /// The packages of `node-modules`, pinned.
 pub const NPM_PACKAGES: [&str; 9] = [
@@ -276,6 +293,8 @@ impl Inputs {
             "playwright" => self.playwright(&partial),
             "diagnostics" => self.diagnostics(&partial),
             "packages" => self.packages(&partial),
+            "docker-image" => self.docker_image(&partial),
+            "rust-target" => self.rust_target(&partial),
             "build-output" => self.build_output(&partial),
             "log" => generate(&partial.join("build.log"), |out| write_log(out, self.cap.unwrap_or(BIG), LOG_SEED)),
             "random" => generate(&partial.join("random.bin"), |out| write_random(out, self.cap.unwrap_or(BIG), RANDOM_SEED)),
@@ -402,6 +421,57 @@ impl Inputs {
             tar.append_path_with_name(binary, name).map_err(io("writing", &archive))?;
         }
         tar.into_inner().and_then(flate2::write::GzEncoder::finish).map_err(io("writing", &archive))?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    /// [`IMAGE`] as `docker save` writes it: one tar.
+    fn docker_image(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match self.full("docker-image")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let mut pull = Command::new("docker");
+        pull.args(["pull", "--quiet", IMAGE]);
+        run(&mut pull)?;
+        let mut save = Command::new("docker");
+        save.arg("save").arg("--output").arg(into.join(format!("{IMAGE_TAG}.tar"))).arg(IMAGE);
+        run(&mut save)?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    /// The `target/release` that `cargo build --release` leaves of [`RUST_PROJECT`] at
+    /// [`RUST_TAG`].
+    fn rust_target(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match self.full("rust-target")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let project = self.work.join("rust-project");
+        if project.exists() {
+            fs::remove_dir_all(&project).map_err(io("removing", &project))?;
+        }
+        let mut clone = Command::new("git");
+        clone
+            .args(["-c", "advice.detachedHead=false", "clone", "--quiet", "--depth", "1", "--branch", RUST_TAG, RUST_PROJECT])
+            .arg(&project);
+        run(&mut clone)?;
+        let mut head = Command::new("git");
+        head.current_dir(&project).args(["rev-parse", "HEAD"]);
+        let out = head.output().map_err(|error| Error::Program(format!("{head:?} did not start: {error}")))?;
+        let commit = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+        if commit != RUST_COMMIT {
+            return Err(Error::Program(format!("{RUST_PROJECT} at {RUST_TAG} is commit {commit}, not the pinned {RUST_COMMIT}")));
+        }
+        let mut build = Command::new("cargo");
+        build.current_dir(&project).args(["build", "--release", "--locked", "--quiet"]).env("CARGO_TARGET_DIR", project.join("target"));
+        run(&mut build)?;
+        let release = project.join("target/release");
+        fs::rename(&release, into.join("release")).map_err(io("moving", &release))?;
+        fs::remove_dir_all(&project).map_err(io("removing", &project))?;
         Ok(Built::Ready(into.to_path_buf()))
     }
 
