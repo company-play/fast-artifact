@@ -34,6 +34,8 @@ pub enum Refusal {
     Empty,
     /// A symbolic link whose target leaves the destination.
     LinkOut,
+    /// A file whose name ends in a slash; the stock download fails to open it as a file.
+    SlashFile,
 }
 
 impl std::fmt::Display for Refusal {
@@ -45,6 +47,7 @@ impl std::fmt::Display for Refusal {
             Self::Nul => "it holds a NUL byte",
             Self::Empty => "it names no file",
             Self::LinkOut => "it is a symbolic link to a place outside the destination",
+            Self::SlashFile => "its name ends in a slash, but it holds data",
         })
     }
 }

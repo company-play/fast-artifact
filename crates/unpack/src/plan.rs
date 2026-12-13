@@ -80,6 +80,9 @@ impl Plan {
                 }
                 continue;
             }
+            if name.ends_with('/') {
+                return Err(Error::Refused { name, why: Refusal::SlashFile });
+            }
             if parts.is_empty() {
                 return Err(Error::Refused { name, why: Refusal::Empty });
             }

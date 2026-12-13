@@ -204,6 +204,7 @@ fn names_that_leave_the_destination_are_refused() {
         ("C:\\escape", Refusal::Drive),
         ("c:escape", Refusal::Drive),
         (".", Refusal::Empty),
+        ("dir-with-data/", Refusal::SlashFile),
     ] {
         let error = refused(&build(&[Raw::file("fine", b"ok"), Raw::file(name, b"bad")], b"", false), "escape");
         assert!(matches!(&error, Error::Refused { name: refused, why: found } if refused == name && *found == why), "{name}: {error}");
