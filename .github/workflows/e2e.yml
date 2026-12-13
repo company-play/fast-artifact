@@ -2,8 +2,10 @@
 # against GitHub itself: a Playwright report with a test log, a `docker save` of Node's image and
 # bat's `target/release`. Every upload and download is a step of its own, one at a time; each side
 # downloads its own artifact and the other's, and every download must give its source back.
-# The step times are the comparison: the last step reads them from GitHub and rewrites the
-# published numbers and chart (bench/README.md), which the run keeps as its `results` artifact.
+# The step times are the comparison. GitHub keeps them to the second, so the job takes its own:
+# a `mark` step before each measured step and after the last writes the clock, and a step's time
+# is from its mark to the next. The last step rewrites the published numbers and chart from them
+# (bench/README.md), which the run keeps as its `results` artifact.
 # Started by hand: `gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runner"`.
 name: e2e
 on:
@@ -39,26 +41,46 @@ jobs:
       - name: inputs
         run: target/release/fast-artifact-bench inputs --work bench-work --only "$INPUTS"
 
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks nothing' }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload diagnostics"' }
       - { name: "stock upload diagnostics", uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload diagnostics"' }
       - { name: "ours upload diagnostics", uses: ./upload, with: { name: "ours-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload docker-image"' }
       - { name: "stock upload docker-image", uses: actions/upload-artifact@v7, with: { name: "stock-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload docker-image"' }
       - { name: "ours upload docker-image", uses: ./upload, with: { name: "ours-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload rust-target"' }
       - { name: "stock upload rust-target", uses: actions/upload-artifact@v7, with: { name: "stock-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload rust-target"' }
       - { name: "ours upload rust-target", uses: ./upload, with: { name: "ours-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
 
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock diagnostics"' }
       - { name: "stock download of stock diagnostics", uses: actions/download-artifact@v8, with: { name: "stock-diagnostics", path: "out/ss/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours diagnostics"' }
       - { name: "ours download of ours diagnostics", uses: ./download, with: { name: "ours-diagnostics", path: "out/oo/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock diagnostics"' }
       - { name: "ours download of stock diagnostics", uses: ./download, with: { name: "stock-diagnostics", path: "out/os/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours diagnostics"' }
       - { name: "stock download of ours diagnostics", uses: actions/download-artifact@v8, with: { name: "ours-diagnostics", path: "out/so/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock docker-image"' }
       - { name: "stock download of stock docker-image", uses: actions/download-artifact@v8, with: { name: "stock-docker-image", path: "out/ss/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours docker-image"' }
       - { name: "ours download of ours docker-image", uses: ./download, with: { name: "ours-docker-image", path: "out/oo/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock docker-image"' }
       - { name: "ours download of stock docker-image", uses: ./download, with: { name: "stock-docker-image", path: "out/os/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours docker-image"' }
       - { name: "stock download of ours docker-image", uses: actions/download-artifact@v8, with: { name: "ours-docker-image", path: "out/so/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock rust-target"' }
       - { name: "stock download of stock rust-target", uses: actions/download-artifact@v8, with: { name: "stock-rust-target", path: "out/ss/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours rust-target"' }
       - { name: "ours download of ours rust-target", uses: ./download, with: { name: "ours-rust-target", path: "out/oo/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock rust-target"' }
       - { name: "ours download of stock rust-target", uses: ./download, with: { name: "stock-rust-target", path: "out/os/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours rust-target"' }
       - { name: "stock download of ours rust-target", uses: actions/download-artifact@v8, with: { name: "ours-rust-target", path: "out/so/rust-target" } }
 
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks end' }
       - name: every pairing gives the source back
         run: |
           set -euo pipefail

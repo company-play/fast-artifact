@@ -17,6 +17,7 @@ const USAGE: &str = "usage:
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
   fast-artifact-bench compare <source dir> <downloaded dir>...
   fast-artifact-bench launchers
+  fast-artifact-bench mark <file> <name>
   fast-artifact-bench github --only <input,...> --work <dir> --machine <label> --runner <words>";
 
 /// The repository the benchmark belongs to, as a whole path: the stock upload refuses a `path`
@@ -242,6 +243,10 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("measure") => return measure::main(&args[1..]),
         Some("launchers") => launcher::write(&repo()),
+        Some("mark") => match &args[1..] {
+            [file, name] => github::mark(Path::new(file), name),
+            _ => Err(Error::Usage(USAGE.to_owned())),
+        },
         Some("github") => parse(&args[1..]).and_then(|options| published(&options)),
         Some("compare") => match &args[1..] {
             [source, dests @ ..] if !dests.is_empty() => compare(Path::new(source), dests),

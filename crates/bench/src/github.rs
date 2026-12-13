@@ -1,12 +1,18 @@
 //! One job of the `e2e` workflow made into the published numbers: the results file, the table of
 //! `bench/README.md`, and the README's chart with its text.
 //!
-//! It runs as the job's last step. Step times are GitHub's own, read from its API with the job's
-//! token; artifact sizes are what GitHub lists for the run; the inputs are counted where the job
-//! built them. A step that is missing or did not succeed fails the report.
+//! GitHub records a step's time to the second, so the job takes its own: before every measured
+//! step and after the last, a step that only writes the clock to a file ([`mark`]). A step's time
+//! is from its mark to the next one: the step whole, with the runner's work between steps, which
+//! both sides pay alike. The mark called [`NOTHING`] has no step after it, so its time is what two
+//! marks cost back to back.
+//!
+//! The report runs as the job's last step: times from the marks, artifact sizes as GitHub lists
+//! them for the run, the inputs counted where the job built them. A mark that is missing fails it.
 
 use std::fmt::Write as _;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
@@ -20,6 +26,9 @@ pub const START: &str = "<!-- github:start -->";
 
 /// The line after them.
 pub const END: &str = "<!-- github:end -->";
+
+/// The mark that no step follows.
+pub const NOTHING: &str = "nothing";
 
 /// What the chart's image tag starts with in the README, up to its text.
 const CHART: &str = "<img src=\"docs/bench-light.svg\" alt=\"";
@@ -59,24 +68,6 @@ pub struct Measured {
     pub cross: [f64; 2],
     /// Bytes of each side's artifact.
     pub size: [u64; 2],
-}
-
-#[derive(Deserialize)]
-struct Jobs {
-    jobs: Vec<Job>,
-}
-
-#[derive(Deserialize)]
-struct Job {
-    steps: Vec<Step>,
-}
-
-#[derive(Deserialize)]
-struct Step {
-    name: String,
-    conclusion: Option<String>,
-    started_at: Option<String>,
-    completed_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -122,39 +113,43 @@ impl Run {
     }
 }
 
-/// Seconds since 1970 of a time as GitHub writes it, `2026-01-02T03:04:05Z`.
-pub fn epoch(stamp: &str) -> Option<f64> {
-    let (date, time) = stamp.strip_suffix('Z')?.split_once('T')?;
-    let mut date = date.split('-').map(str::parse::<i64>);
-    let (year, month, day) = (date.next()?.ok()?, date.next()?.ok()?, date.next()?.ok()?);
-    let mut time = time.split(':');
-    let (hour, minute) = (time.next()?.parse::<i64>().ok()?, time.next()?.parse::<i64>().ok()?);
-    let second = time.next()?.parse::<f64>().ok()?;
-    let year = if month <= 2 { year - 1 } else { year };
-    let era = year.div_euclid(400);
-    let of_era = year - era * 400;
-    let of_year = (153 * (if month > 2 { month - 3 } else { month + 9 }) + 2) / 5 + day - 1;
-    let days = era * 146_097 + of_era * 365 + of_era / 4 - of_era / 100 + of_year - 719_468;
-    Some((days * 86_400 + hour * 3600 + minute * 60) as f64 + second)
+/// The file under the work directory that holds the job's marks.
+pub fn marks_file(work: &Path) -> PathBuf {
+    work.join("marks")
 }
 
-/// The seconds the step called `name` took.
-fn seconds(steps: &[Step], name: &str) -> Result<f64, Error> {
-    let step = steps.iter().find(|step| step.name == name).ok_or_else(|| Error::Run(format!("the job has no step `{name}`")))?;
-    if step.conclusion.as_deref() != Some("success") {
-        return Err(Error::Run(format!("the step `{name}` ended {:?}, not in success", step.conclusion)));
+/// Appends a mark called `name` to `file`: the clock now, in nanoseconds since 1970, and the name.
+pub fn mark(file: &Path, name: &str) -> Result<(), Error> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_err(|error| Error::Run(format!("the clock is before 1970: {error}")))?;
+    let mut marks = fs::OpenOptions::new().append(true).create(true).open(file).map_err(io("opening", file))?;
+    writeln!(marks, "{} {name}", now.as_nanos()).map_err(io("writing", file))
+}
+
+/// The marks of `text`, in the order they were made.
+fn marks(text: &str) -> Result<Vec<(u128, &str)>, Error> {
+    fn one(line: &str) -> Option<(u128, &str)> {
+        let (nanos, name) = line.split_once(' ')?;
+        Some((nanos.parse().ok()?, name))
     }
-    let time =
-        |stamp: &Option<String>| stamp.as_deref().and_then(epoch).ok_or_else(|| Error::Run(format!("the step `{name}` has no time")));
-    Ok(time(&step.completed_at)? - time(&step.started_at)?)
+    text.lines().map(|line| one(line).ok_or_else(|| Error::Run(format!("`{line}` is no mark")))).collect()
 }
 
-/// Each input's numbers, from the run and the inputs on disk.
-fn measure(options: &Options, run: &Run) -> Result<Vec<Measured>, Error> {
-    let first = format!("stock upload {}", options.inputs.first().ok_or_else(|| Error::Usage("the report needs --only".to_owned()))?);
-    let jobs: Jobs = run.get("jobs")?;
-    let job = jobs.jobs.iter().find(|job| job.steps.iter().any(|step| step.name == first));
-    let steps = &job.ok_or_else(|| Error::Run(format!("no job of the run has a step `{first}`")))?.steps;
+/// The seconds from the mark called `name` to the one after it.
+fn seconds(marks: &[(u128, &str)], name: &str) -> Result<f64, Error> {
+    let at = marks.iter().position(|(_, mark)| *mark == name).ok_or_else(|| Error::Run(format!("the job made no mark `{name}`")))?;
+    let next = marks.get(at + 1).ok_or_else(|| Error::Run(format!("no mark follows `{name}`")))?;
+    Ok((next.0 - marks[at].0) as f64 / 1e9)
+}
+
+/// Each input's numbers, from the marks, the run and the inputs on disk, and what two marks cost
+/// back to back.
+fn measure(options: &Options, run: &Run) -> Result<(Vec<Measured>, f64), Error> {
+    let file = marks_file(&options.work);
+    let text = fs::read_to_string(&file).map_err(io("reading", &file))?;
+    let marks = marks(&text)?;
+    let took = |step: String| seconds(&marks, &step);
     let artifacts: Artifacts = run.get("artifacts")?;
     let size = |name: String| {
         let found = artifacts.artifacts.iter().find(|artifact| artifact.name == name);
@@ -172,19 +167,13 @@ fn measure(options: &Options, run: &Run) -> Result<Vec<Measured>, Error> {
             input: input.clone(),
             files: want.len() as u64,
             bytes,
-            upload: [seconds(steps, &format!("stock upload {input}"))?, seconds(steps, &format!("ours upload {input}"))?],
-            download: [
-                seconds(steps, &format!("stock download of stock {input}"))?,
-                seconds(steps, &format!("ours download of ours {input}"))?,
-            ],
-            cross: [
-                seconds(steps, &format!("stock download of ours {input}"))?,
-                seconds(steps, &format!("ours download of stock {input}"))?,
-            ],
+            upload: [took(format!("stock upload {input}"))?, took(format!("ours upload {input}"))?],
+            download: [took(format!("stock download of stock {input}"))?, took(format!("ours download of ours {input}"))?],
+            cross: [took(format!("stock download of ours {input}"))?, took(format!("ours download of stock {input}"))?],
             size: [size(format!("stock-{input}"))?, size(format!("ours-{input}"))?],
         });
     }
-    Ok(rows)
+    Ok((rows, seconds(&marks, NOTHING)?))
 }
 
 /// An input's name and what it is, as the chart and the tables say it.
@@ -212,7 +201,7 @@ fn files(n: u64) -> String {
 
 /// `values` as `1, 2 and 3`.
 fn listed(values: impl IntoIterator<Item = f64>) -> String {
-    let values: Vec<String> = values.into_iter().map(|value| format!("{value:.0}")).collect();
+    let values: Vec<String> = values.into_iter().map(|value| format!("{value:.2}")).collect();
     match values.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         _ => values.concat(),
@@ -230,7 +219,7 @@ pub fn table(rows: &[Measured]) -> String {
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
         let _ = writeln!(
             out,
-            "| {name} ({what}); {}, {} | {:.0} s | {:.0} s | {:.0} s | {:.0} s | {:.1} | {:.1} | {:.1}% |",
+            "| {name} ({what}); {}, {} | {:.2} s | {:.2} s | {:.2} s | {:.2} s | {:.1} | {:.1} | {:.1}% |",
             files(row.files),
             about(row.bytes),
             row.upload[0],
@@ -253,13 +242,14 @@ pub fn table(rows: &[Measured]) -> String {
 }
 
 /// The results file: every measured step and every artifact's bytes.
-pub fn results(rows: &[Measured], options: &Options, machine: &Machine) -> String {
+pub fn results(rows: &[Measured], nothing: f64, options: &Options, machine: &Machine) -> String {
     let mut out = format!(
         "# Against GitHub, on `{}`\n\n\
          One job of `.github/workflows/e2e.yml` on {} ({}, {} CPUs): fast-artifact built in the job,\n\
          the stock actions at the releases the workflow names, defaults on both sides, one step at a time.\n\
-         Step times are GitHub's, to the second. Every download was compared with its source and gave it\n\
-         back byte for byte.\n\n\
+         A step's time is from a mark before it to the mark after it, each mark a step that only writes\n\
+         the clock; two marks with no step between them were {nothing:.2} s apart. Every download was\n\
+         compared with its source and gave it back byte for byte.\n\n\
          | Step | Seconds |\n|---|---:|\n",
         options.machine, options.runner, machine.os, machine.cpus,
     );
@@ -273,7 +263,7 @@ pub fn results(rows: &[Measured], options: &Options, machine: &Machine) -> Strin
             ("Stock download of the fast-artifact artifact", row.cross[0]),
             ("fast-artifact download of the stock artifact", row.cross[1]),
         ] {
-            let _ = writeln!(out, "| {step}: {name} | {seconds:.0} |");
+            let _ = writeln!(out, "| {step}: {name} | {seconds:.2} |");
         }
     }
     out.push_str("\n| Artifact | Bytes |\n|---|---:|\n");
@@ -297,7 +287,7 @@ pub fn chart_text(rows: &[Measured]) -> String {
         let (name, what) = label(&row.input);
         let _ = write!(
             out,
-            " {name} ({what}; {}): upload {:.0} s against {:.0}, download {:.0} s against {:.0}.",
+            " {name} ({what}; {}): upload {:.2} s against {:.2}, download {:.2} s against {:.2}.",
             about(row.bytes),
             row.upload[0],
             row.upload[1],
@@ -439,7 +429,7 @@ fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
                 let by = y + PITCH * side as f64;
                 o.push(bar(x0, by, place(value), theme.fills[side]));
                 o.push(format!(
-                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{}\">{value:.0} s</text>",
+                    "<text x=\"{:.1}\" y=\"{:.1}\" font-size=\"12\" fill=\"{}\">{value:.2} s</text>",
                     x0 + place(value).max(1.5) + 5.0,
                     by + 11.0,
                     theme.ink
@@ -479,10 +469,10 @@ fn put(path: &Path, text: &str) -> Result<(), Error> {
 /// Reads the run, rewrites the repository's results, table, chart and chart text, and gives the
 /// table back for the job's summary.
 pub fn report(options: &Options) -> Result<String, Error> {
-    let rows = measure(options, &Run::here()?)?;
+    let (rows, nothing) = measure(options, &Run::here()?)?;
     let machine = Machine::this(Some(options.machine.clone()), std::thread::available_parallelism().map_or(1, usize::from));
     let table = table(&rows);
-    put(&options.repo.join(format!("bench/results/github-{}.md", options.machine)), &results(&rows, options, &machine))?;
+    put(&options.repo.join(format!("bench/results/github-{}.md", options.machine)), &results(&rows, nothing, options, &machine))?;
     for theme in &THEMES {
         put(&options.repo.join(format!("docs/bench-{}.svg", theme.name)), &chart(&rows, theme, &options.runner))?;
     }
@@ -505,7 +495,7 @@ mod tests {
                 input: "docker-image".to_owned(),
                 files: 1,
                 bytes: 1_162_575_872,
-                upload: [41.0, 7.0],
+                upload: [41.42, 7.42],
                 download: [93.0, 9.0],
                 cross: [63.0, 11.0],
                 size: [410_139_740, 397_285_554],
@@ -523,25 +513,29 @@ mod tests {
     }
 
     #[test]
-    fn a_time_is_its_seconds_since_1970() {
-        assert_eq!(epoch("1970-01-01T00:00:00Z"), Some(0.0));
-        assert_eq!(epoch("2026-12-13T17:00:37Z"), Some(1_797_181_237.0));
-        assert_eq!(epoch("2024-02-29T23:59:59.500Z"), Some(1_709_251_199.5));
-        assert_eq!(epoch("2026-12-13 17:00:37"), None);
+    fn a_step_takes_from_its_mark_to_the_next_one() {
+        let marks =
+            marks("1000000000 nothing\n1090000000 stock upload docker-image\n42510000000 ours upload docker-image\n49930000000 end\n")
+                .unwrap();
+        assert_eq!(seconds(&marks, NOTHING).unwrap(), 0.09);
+        assert_eq!(seconds(&marks, "stock upload docker-image").unwrap(), 41.42);
+        assert_eq!(seconds(&marks, "ours upload docker-image").unwrap(), 7.42);
+        assert!(matches!(seconds(&marks, "end"), Err(Error::Run(_))));
+        assert!(matches!(seconds(&marks, "stock upload rust-target"), Err(Error::Run(_))));
+        assert!(matches!(super::marks("soon nothing\n"), Err(Error::Run(_))));
     }
 
     #[test]
-    fn a_step_takes_from_its_start_to_its_end_and_must_have_succeeded() {
-        let step = |name: &str, conclusion: &str| Step {
-            name: name.to_owned(),
-            conclusion: Some(conclusion.to_owned()),
-            started_at: Some("2026-12-13T17:00:37Z".to_owned()),
-            completed_at: Some("2026-12-13T17:01:18Z".to_owned()),
-        };
-        let steps = [step("stock upload docker-image", "success"), step("ours upload docker-image", "failure")];
-        assert_eq!(seconds(&steps, "stock upload docker-image").unwrap(), 41.0);
-        assert!(matches!(seconds(&steps, "ours upload docker-image"), Err(Error::Run(_))));
-        assert!(matches!(seconds(&steps, "stock upload rust-target"), Err(Error::Run(_))));
+    fn a_mark_is_appended_with_the_clock() {
+        let file = std::env::temp_dir().join(format!("fast-artifact-bench-marks-{}", std::process::id()));
+        let _ = fs::remove_file(&file);
+        mark(&file, NOTHING).unwrap();
+        mark(&file, "stock upload docker-image").unwrap();
+        let text = fs::read_to_string(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        let marks = marks(&text).unwrap();
+        assert_eq!(marks.iter().map(|(_, name)| *name).collect::<Vec<_>>(), [NOTHING, "stock upload docker-image"]);
+        assert!(marks[0].0 <= marks[1].0 && seconds(&marks, NOTHING).unwrap() < 5.0);
     }
 
     #[test]
@@ -549,12 +543,12 @@ mod tests {
         let table = table(&rows());
         assert!(
             table.contains(
-                "| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 41 s | 7 s | 93 s | 9 s | 391.1 | 378.9 | 3.1% |"
+                "| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 41.42 s | 7.42 s | 93.00 s | 9.00 s | 391.1 | 378.9 | 3.1% |"
             ),
             "{table}"
         );
-        assert!(table.contains("; 2,447 files, 501 MiB | 22 s | 5 s | 40 s | 5 s | 181.9 | 176.3 | 3.1% |"), "{table}");
-        assert!(table.contains("took\n63 and 30 s, and fast-artifact's download of a stock artifact 11 and 8 s."), "{table}");
+        assert!(table.contains("; 2,447 files, 501 MiB | 22.00 s | 5.00 s | 40.00 s | 5.00 s | 181.9 | 176.3 | 3.1% |"), "{table}");
+        assert!(table.contains("took\n63.00 and 30.00 s, and fast-artifact's download of a stock artifact 11.00 and 8.00 s."), "{table}");
     }
 
     #[test]
@@ -564,7 +558,9 @@ mod tests {
         let new = rewrite_chart_text(readme, &text).unwrap();
         assert_eq!(new, format!("before\n  <img src=\"docs/bench-light.svg\" alt=\"{text}\" width=\"900\">\nafter\n"));
         assert!(
-            text.contains("Docker image (docker save of node:24, one tar; 1.1 GiB): upload 41 s against 7, download 93 s against 9."),
+            text.contains(
+                "Docker image (docker save of node:24, one tar; 1.1 GiB): upload 41.42 s against 7.42, download 93.00 s against 9.00."
+            ),
             "{text}"
         );
         assert!(matches!(rewrite_chart_text("no chart", &text), Err(Error::Readme(_))));
@@ -573,12 +569,12 @@ mod tests {
     #[test]
     fn the_chart_draws_every_bar_with_its_seconds_and_scales_each_panel_to_its_longest() {
         let svg = chart(&rows(), &THEMES[0], "a 4-CPU runner");
-        for seconds in ["41 s", "7 s", "93 s", "9 s", "22 s", "5 s", "40 s"] {
+        for seconds in ["41.42 s", "7.42 s", "93.00 s", "9.00 s", "22.00 s", "5.00 s", "40.00 s"] {
             assert!(svg.contains(&format!(">{seconds}</text>")), "{seconds} is missing");
         }
         assert_eq!(svg.matches("<path ").count(), 8);
-        // 41 s on an axis to 60 and 93 s on an axis to 100, on a 250-wide plot.
-        assert!(svg.contains(&format!("h{:.1}a4", 250.0 * 41.0 / 60.0 - 4.0)), "{svg}");
+        // 41.42 s on an axis to 60 and 93 s on an axis to 100, on a 250-wide plot.
+        assert!(svg.contains(&format!("h{:.1}a4", 250.0 * 41.42 / 60.0 - 4.0)), "{svg}");
         assert!(svg.contains(&format!("h{:.1}a4", 250.0 * 93.0 / 100.0 - 4.0)), "{svg}");
         assert!(svg.contains("Whole steps of one job on a 4-CPU runner, against GitHub's artifact service"), "{svg}");
     }
