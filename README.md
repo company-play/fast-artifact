@@ -13,6 +13,11 @@ Drop-in replacements for `actions/upload-artifact` and `actions/download-artifac
 faster, smaller artifacts, and still an ordinary zip that the stock actions, `gh run download` and
 the browser read.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
+  <img src="docs/bench-light.svg" alt="Upload time, download time and artifact size for six inputs: the stock actions at their defaults and at their speed settings, against fast-artifact" width="900">
+</picture>
+
 ```diff
 - - uses: actions/upload-artifact@v7
 + - uses: springdotnew/fast-artifact/upload@v1
@@ -28,11 +33,6 @@ the browser read.
 ```
 
 Same inputs, same outputs. Either side reads what the other uploaded.
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/bench-dark.svg">
-  <img src="docs/bench-light.svg" alt="Upload time, download time and artifact size for six inputs: the stock actions at their defaults and at their speed settings, against fast-artifact" width="900">
-</picture>
 
 [Numbers and method](bench/README.md) | [Compatibility](docs/compatibility.md) | [How it works](docs/how-it-works.md)
 
