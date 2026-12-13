@@ -4,11 +4,34 @@ Drop-in replacements for `actions/upload-artifact` and `actions/download-artifac
 times faster and make slightly smaller artifacts, while every artifact stays an ordinary zip that
 the stock actions, `gh run download`, the browser download and any unzip read.
 
-> **Status: early.** The `upload` and `download` commands are built and tested against a local
-> stand-in for GitHub's artifact service; runs on real runners and the first release are in
-> progress. The numbers below are for the packing step.
+> **Status: early.** The `upload` and `download` commands are built, tested against a local
+> stand-in for GitHub's artifact service and run against GitHub itself on a real runner, with the
+> stock actions reading what they wrote and the other way round. There is no release yet.
 
 ## Benchmarks
+
+### Against GitHub
+
+Whole steps in one job on a 4-CPU runner (Play Compute `play-4vcpu`, Ubuntu 24.04), against
+GitHub's artifact service: `actions/upload-artifact@v7` and `actions/download-artifact@v8` next to
+fast-artifact's two actions, on the same inputs, defaults on both sides. Two runs; a cell shows
+both when they differ. Times are the step's, as GitHub records them, to the second.
+
+| Input | Upload: stock | Upload: fast-artifact | Download: stock | Download: fast-artifact | Artifact: stock / fast-artifact, MiB | Smaller |
+|---|---:|---:|---:|---:|---:|---:|
+| `node_modules`, 23,980 files | 24-25 s | 4 s | 26-27 s | 6-8 s | 144.2 / 142.0 | 1.5% |
+| One tar of a system tree, about 1 GiB | 30-31 s | 5 s | 62-64 s | 8-15 s | 323.2 / 315.0 | 2.5% |
+| One 512 MiB build log | 12-13 s | 3 s | 17-20 s | 5-6 s | 94.82 / 86.11 | 9.2% |
+| 512 MiB of random bytes | 18-19 s | 5 s | 100-110 s | 9 s | 512.2 / 512.0 | 0.0% |
+
+The downloads of `node_modules` and the tar are of the artifact the stock upload made, read by
+both; the log and the random file are each side's own. Every pairing was checked: the stock
+download of a fast-artifact artifact (25-30 s and 53-57 s for the first two rows) and
+fast-artifact's download of its own (6-7 s and 9-13 s) gave the source back byte for byte, as did
+all the others. The workflow is [`.github/workflows/e2e.yml`](.github/workflows/e2e.yml) and the
+steps of both runs are in [`bench/results/github-play-4vcpu.md`](bench/results/github-play-4vcpu.md).
+
+### Packing alone
 
 <!-- bench:start -->
 
