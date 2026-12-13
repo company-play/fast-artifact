@@ -15,3 +15,4 @@ thiserror.workspace = true
 
 [dev-dependencies]
 pack = { path = "../pack" }
+dhat = "0.3"

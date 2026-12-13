@@ -158,9 +158,7 @@ fn zip64_entries_from_this_repositorys_writer() {
     pardeflate::Compressor::new(6).unwrap().chunk(&data, pardeflate::Place::Last, &mut deflated);
     writer.start(zipfmt::Meta { name: "declared-large".into(), mode: 0o644, mtime: 0 }, zipfmt::ZIP64_FROM).unwrap();
     writer.data(&deflated).unwrap();
-    writer
-        .end(zipfmt::Sums { crc: pardeflate::crc32(0, &data), compressed: deflated.len() as u64, size: data.len() as u64 })
-        .unwrap();
+    writer.end(zipfmt::Sums { crc: pardeflate::crc32(0, &data), compressed: deflated.len() as u64, size: data.len() as u64 }).unwrap();
     let (_, zip) = writer.finish().unwrap();
     let dest = scratch("zip64-writer");
     unpack_bytes(&zip, &dest, small(32 << 10)).unwrap();
@@ -282,7 +280,7 @@ fn garbage_is_refused() {
 #[test]
 fn encrypted_and_unknown_methods_are_refused() {
     let mut zip = build(&[Raw::file("secret", b"data")], b"", false);
-    let central = zip.len() - 22 - (46 + 6 + 0);
+    let central = zip.len() - 22 - (46 + 6);
     zip[central + 8] |= 1;
     assert!(matches!(refused(&zip, "encrypted"), Error::Encrypted { .. }));
     let mut zip = build(&[Raw::file("bzip", b"data")], b"", false);

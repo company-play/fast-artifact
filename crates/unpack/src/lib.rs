@@ -80,11 +80,7 @@ impl Default for Options {
     /// 32 reads of up to 4 MiB at once, which is what fills a runner's link from blob storage,
     /// and one inflate thread per core.
     fn default() -> Self {
-        Self {
-            connections: 32,
-            span_bytes: 4 << 20,
-            inflate_threads: std::thread::available_parallelism().map_or(1, usize::from),
-        }
+        Self { connections: 32, span_bytes: 4 << 20, inflate_threads: std::thread::available_parallelism().map_or(1, usize::from) }
     }
 }
 
