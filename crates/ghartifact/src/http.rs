@@ -21,8 +21,8 @@ const SNIPPET: u64 = 512;
 /// When blob storage requests are tried again, as the Azure storage SDK's exponential policy does.
 ///
 /// A request is tried at most `tries` times. After the `n`th failure it waits
-/// `(2^(n-1) - 1) * delay`, at most `max_delay`: no wait, then `3 * delay`... with the defaults
-/// 0 s, 4 s and 12 s.
+/// `(2^(n-1) - 1) * delay`, at most `max_delay`: no wait, then `delay`, then `3 * delay`; with
+/// the defaults 0 s, 4 s and 12 s.
 #[derive(Clone, Copy, Debug)]
 pub struct Retry {
     /// Tries in all, the first included.

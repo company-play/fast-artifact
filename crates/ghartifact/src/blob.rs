@@ -57,9 +57,9 @@ impl Default for BlobOptions {
 /// Random-access reads of a blob behind a signed download URL.
 ///
 /// Many threads may call [`Blob::read_range`] at once; each request takes a kept-alive
-/// connection of its own. A range that runs [`HEDGE_AFTER`] times longer than the median of the
-/// recent ranges says it needs is raced by another request for it; the first whole answer wins
-/// and the others are dropped. A `403` signs a new URL once and tries again. Other failures are
+/// connection of its own. A range that runs four times longer than the median of the recent
+/// ranges says it needs is raced by another request for it, and again after as long, up to three
+/// requests; the first whole answer wins and the others stop reading and drop their connections. A `403` signs a new URL once and tries again. Other failures are
 /// tried again by [`BlobOptions::retry`], each try on another connection.
 pub struct Blob {
     agent: Agent,
