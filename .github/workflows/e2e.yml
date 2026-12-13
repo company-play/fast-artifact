@@ -1,6 +1,6 @@
 # Uploads and downloads three artifacts with the stock actions and with fast-artifact in one job,
-# against GitHub itself: a Playwright report with a test log, a `docker save` of PostgreSQL's image
-# and ripgrep's `target/release`.
+# against GitHub itself: a Playwright report with a test log, a `docker save` of Node's image and
+# bat's `target/release`.
 # Each side downloads its own artifact and the other's; every download must give its source back.
 # The step times are the comparison. The inputs are the benchmark's (bench/README.md).
 # Started by hand: `gh workflow run e2e.yml -f runner=<label>`.

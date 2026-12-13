@@ -46,20 +46,20 @@ pub const NAMES: [&str; 17] = [
     "file-512m",
 ];
 
-/// The image of `docker-image`: PostgreSQL's official one, pinned by its digest.
-pub const IMAGE: &str = "postgres@sha256:64c8b0d31e4ab6ea665e8426ea406a94bf52de3c05b3a4a8bf713704eefa9328";
+/// The image of `docker-image`: Node's official one, pinned by its digest.
+pub const IMAGE: &str = "node@sha256:2eff7bfe375e165896a9398f15ec98647a1882909c9fb31fca16dd3e1dfe3624";
 
 /// The tag [`IMAGE`]'s digest was published under, which names the file `docker save` writes.
-pub const IMAGE_TAG: &str = "postgres-18.7";
+pub const IMAGE_TAG: &str = "node-24";
 
-/// The project `rust-target` builds: ripgrep.
-pub const RUST_PROJECT: &str = "https://github.com/BurntSushi/ripgrep";
+/// The project `rust-target` builds: bat.
+pub const RUST_PROJECT: &str = "https://github.com/sharkdp/bat";
 
 /// The release of [`RUST_PROJECT`] that is built.
-pub const RUST_TAG: &str = "16.0.0";
+pub const RUST_TAG: &str = "v0.27.0";
 
 /// The commit [`RUST_TAG`] names.
-pub const RUST_COMMIT: &str = "669cb4c755db20b26c3af3d923c042ae224c7496";
+pub const RUST_COMMIT: &str = "a1a7917e6bdceb8ba0563254b339935df914c9db";
 
 /// The packages of `node-modules`, pinned.
 pub const NPM_PACKAGES: [&str; 9] = [
@@ -442,7 +442,8 @@ impl Inputs {
     }
 
     /// The `target/release` that `cargo build --release` leaves of [`RUST_PROJECT`] at
-    /// [`RUST_TAG`].
+    /// [`RUST_TAG`]. It is built in the system's temporary directory: under the work directory it
+    /// could sit inside another Cargo workspace, which Cargo refuses.
     fn rust_target(&self, into: &Path) -> Result<Built, Error> {
         if let Some(cap) = self.cap {
             return match self.full("rust-target")? {
@@ -450,7 +451,7 @@ impl Inputs {
                 skipped @ Built::Skipped(_) => Ok(skipped),
             };
         }
-        let project = self.work.join("rust-project");
+        let project = std::env::temp_dir().join(format!("fast-artifact-bench-rust-{}", std::process::id()));
         if project.exists() {
             fs::remove_dir_all(&project).map_err(io("removing", &project))?;
         }
@@ -470,7 +471,8 @@ impl Inputs {
         build.current_dir(&project).args(["build", "--release", "--locked", "--quiet"]).env("CARGO_TARGET_DIR", project.join("target"));
         run(&mut build)?;
         let release = project.join("target/release");
-        fs::rename(&release, into.join("release")).map_err(io("moving", &release))?;
+        let mut all = u64::MAX;
+        copy_tree(&release, &into.join("release"), &mut all)?;
         fs::remove_dir_all(&project).map_err(io("removing", &project))?;
         Ok(Built::Ready(into.to_path_buf()))
     }
