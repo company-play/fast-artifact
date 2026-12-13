@@ -1,0 +1,78 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 552" width="860" height="552" role="img" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
+<title>fast-artifact against the stock artifact actions</title>
+<desc>Upload node_modules, 23,980 files: stock 24.5 s, fast-artifact 4 s; Upload One tar, about 1 GiB: stock 30.5 s, fast-artifact 5 s; Upload 512 MiB build log: stock 12.5 s, fast-artifact 3 s; Upload 512 MiB of random bytes: stock 18.5 s, fast-artifact 5 s; Download node_modules, 23,980 files: stock 26.5 s, fast-artifact 7 s; Download One tar, about 1 GiB: stock 63 s, fast-artifact 11.5 s; Download 512 MiB build log: stock 18.5 s, fast-artifact 5.5 s; Download 512 MiB of random bytes: stock 105 s, fast-artifact 9 s</desc>
+<text x="230" y="22" font-size="13" fill="#666666">Step time in seconds, lower is better</text>
+<rect x="540" y="12" width="12" height="12" rx="2" fill="#f47230"/><text x="558" y="22" font-size="13" fill="#191919">Stock actions</text>
+<rect x="670" y="12" width="12" height="12" rx="2" fill="#257de0"/><text x="688" y="22" font-size="13" fill="#191919">fast-artifact</text>
+<text x="216" y="50" font-size="14" font-weight="600" text-anchor="end" fill="#191919">Upload</text>
+<line x1="370.0" y1="58" x2="370.0" y2="250" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="510.0" y1="58" x2="510.0" y2="250" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="650.0" y1="58" x2="650.0" y2="250" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="790.0" y1="58" x2="790.0" y2="250" stroke="#e7e7e7" stroke-width="1"/>
+<text x="216" y="79" font-size="13" text-anchor="end" fill="#191919">node_modules, 23,980 files</text>
+<text x="216" y="94" font-size="11.5" text-anchor="end" fill="#666666">6.1x faster</text>
+<path d="M230 68h110.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-110.3z" fill="#f47230"/>
+<text x="350.3" y="78.5" font-size="12" fill="#191919">24.5 s</text>
+<path d="M230 83h14.7a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-14.7z" fill="#257de0"/>
+<text x="254.7" y="93.5" font-size="12" fill="#191919">4 s</text>
+<text x="216" y="127" font-size="13" text-anchor="end" fill="#191919">One tar, about 1 GiB</text>
+<text x="216" y="142" font-size="11.5" text-anchor="end" fill="#666666">6.1x faster</text>
+<path d="M230 116h138.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-138.3z" fill="#f47230"/>
+<text x="378.3" y="126.5" font-size="12" fill="#191919">30.5 s</text>
+<path d="M230 131h19.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-19.3z" fill="#257de0"/>
+<text x="259.3" y="141.5" font-size="12" fill="#191919">5 s</text>
+<text x="216" y="175" font-size="13" text-anchor="end" fill="#191919">512 MiB build log</text>
+<text x="216" y="190" font-size="11.5" text-anchor="end" fill="#666666">4.2x faster</text>
+<path d="M230 164h54.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-54.3z" fill="#f47230"/>
+<text x="294.3" y="174.5" font-size="12" fill="#191919">12.5 s</text>
+<path d="M230 179h10.0a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-10.0z" fill="#257de0"/>
+<text x="250.0" y="189.5" font-size="12" fill="#191919">3 s</text>
+<text x="216" y="223" font-size="13" text-anchor="end" fill="#191919">512 MiB of random bytes</text>
+<text x="216" y="238" font-size="11.5" text-anchor="end" fill="#666666">3.7x faster</text>
+<path d="M230 212h82.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-82.3z" fill="#f47230"/>
+<text x="322.3" y="222.5" font-size="12" fill="#191919">18.5 s</text>
+<path d="M230 227h19.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-19.3z" fill="#257de0"/>
+<text x="259.3" y="237.5" font-size="12" fill="#191919">5 s</text>
+<line x1="230" y1="58" x2="230" y2="250" stroke="#c2c2c2" stroke-width="1"/>
+<text x="230.0" y="266" font-size="11.5" text-anchor="middle" fill="#666666">0</text>
+<text x="370.0" y="266" font-size="11.5" text-anchor="middle" fill="#666666">30</text>
+<text x="510.0" y="266" font-size="11.5" text-anchor="middle" fill="#666666">60</text>
+<text x="650.0" y="266" font-size="11.5" text-anchor="middle" fill="#666666">90</text>
+<text x="790.0" y="266" font-size="11.5" text-anchor="middle" fill="#666666">120</text>
+<text x="216" y="300" font-size="14" font-weight="600" text-anchor="end" fill="#191919">Download</text>
+<line x1="370.0" y1="308" x2="370.0" y2="500" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="510.0" y1="308" x2="510.0" y2="500" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="650.0" y1="308" x2="650.0" y2="500" stroke="#e7e7e7" stroke-width="1"/>
+<line x1="790.0" y1="308" x2="790.0" y2="500" stroke="#e7e7e7" stroke-width="1"/>
+<text x="216" y="329" font-size="13" text-anchor="end" fill="#191919">node_modules, 23,980 files</text>
+<text x="216" y="344" font-size="11.5" text-anchor="end" fill="#666666">3.8x faster</text>
+<path d="M230 318h119.7a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-119.7z" fill="#f47230"/>
+<text x="359.7" y="328.5" font-size="12" fill="#191919">26.5 s</text>
+<path d="M230 333h28.7a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-28.7z" fill="#257de0"/>
+<text x="268.7" y="343.5" font-size="12" fill="#191919">7 s</text>
+<text x="216" y="377" font-size="13" text-anchor="end" fill="#191919">One tar, about 1 GiB</text>
+<text x="216" y="392" font-size="11.5" text-anchor="end" fill="#666666">5.5x faster</text>
+<path d="M230 366h290.0a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-290.0z" fill="#f47230"/>
+<text x="530.0" y="376.5" font-size="12" fill="#191919">63 s</text>
+<path d="M230 381h49.7a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-49.7z" fill="#257de0"/>
+<text x="289.7" y="391.5" font-size="12" fill="#191919">11.5 s</text>
+<text x="216" y="425" font-size="13" text-anchor="end" fill="#191919">512 MiB build log</text>
+<text x="216" y="440" font-size="11.5" text-anchor="end" fill="#666666">3.4x faster</text>
+<path d="M230 414h82.3a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-82.3z" fill="#f47230"/>
+<text x="322.3" y="424.5" font-size="12" fill="#191919">18.5 s</text>
+<path d="M230 429h21.7a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-21.7z" fill="#257de0"/>
+<text x="261.7" y="439.5" font-size="12" fill="#191919">5.5 s</text>
+<text x="216" y="473" font-size="13" text-anchor="end" fill="#191919">512 MiB of random bytes</text>
+<text x="216" y="488" font-size="11.5" text-anchor="end" fill="#666666">11.7x faster</text>
+<path d="M230 462h486.0a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-486.0z" fill="#f47230"/>
+<text x="726.0" y="472.5" font-size="12" fill="#191919">105 s</text>
+<path d="M230 477h38.0a4 4 0 0 1 4 4v5a4 4 0 0 1 -4 4h-38.0z" fill="#257de0"/>
+<text x="278.0" y="487.5" font-size="12" fill="#191919">9 s</text>
+<line x1="230" y1="308" x2="230" y2="500" stroke="#c2c2c2" stroke-width="1"/>
+<text x="230.0" y="516" font-size="11.5" text-anchor="middle" fill="#666666">0</text>
+<text x="370.0" y="516" font-size="11.5" text-anchor="middle" fill="#666666">30</text>
+<text x="510.0" y="516" font-size="11.5" text-anchor="middle" fill="#666666">60</text>
+<text x="650.0" y="516" font-size="11.5" text-anchor="middle" fill="#666666">90</text>
+<text x="790.0" y="516" font-size="11.5" text-anchor="middle" fill="#666666">120</text>
+<text x="230" y="538" font-size="11.5" fill="#666666">Whole steps on one 4-CPU Play Compute runner against GitHub's artifact service; mean of two runs.</text>
+</svg>

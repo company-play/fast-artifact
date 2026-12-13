@@ -13,7 +13,7 @@ const USAGE: &str = "usage:
   fast-artifact-bench [--quick] [--only <input,...>] [--pack-only] [--model-network
       [--down-mib-s <n>] [--up-mib-s <n>] [--connect-ms <n>]] [--threads <n>] [--work <dir>]
       [--results <dir>] [--machine <name>] [--fast-artifact <binary>] [--build-outputs <dir>]
-  fast-artifact-bench --readme <results.json> [--readme-file <README.md>]
+  fast-artifact-bench --readme <results.json> [--readme-file <bench/README.md>]
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
   fast-artifact-bench compare <source dir> <downloaded dir>...";
 
@@ -183,7 +183,7 @@ fn run(options: &Options) -> Result<(), Error> {
 /// `--readme`: the README's benchmark block made from a results file.
 fn readme(options: &Options, results_file: &Path) -> Result<(), Error> {
     let rows = results::read(results_file)?;
-    let readme = options.readme_file.clone().unwrap_or_else(|| repo().join("README.md"));
+    let readme = options.readme_file.clone().unwrap_or_else(|| repo().join("bench/README.md"));
     let report = results_file.with_extension("md");
     let link = report.canonicalize().ok().and_then(|p| p.strip_prefix(repo().canonicalize().ok()?).ok().map(Path::to_path_buf));
     let link = link.unwrap_or(report).to_string_lossy().into_owned();
