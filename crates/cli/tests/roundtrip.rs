@@ -6,7 +6,7 @@ use std::fs;
 use std::os::unix::fs::symlink;
 use std::path::Path;
 
-use common::{Job, expected, mixed, node_modules, sha256_hex, stock_unzip, stock_zip, tree};
+use common::{Job, expected, mixed, sha256_hex, tree};
 use fast_artifact::{download, upload};
 
 /// A tree of every kind of entry under `root/src`, and a file outside it that a link reaches.
@@ -123,26 +123,29 @@ fn a_mixed_tree_comes_back_as_the_stock_actions_leave_it() {
 }
 
 #[test]
-fn the_stock_reader_unpacks_what_upload_sent() {
-    let Some(modules) = node_modules() else { return };
+fn the_stock_download_unpacks_what_upload_sent() {
+    let Some(stock) = stock::ready() else { return };
     let job = Job::new("stock-reads");
     let big = mixed_tree(&job.workspace);
     let up = job.run(upload::run, &job.env(&[("name", "tree"), ("path", "src")]));
     assert!(!up.failed, "{:#?}", up.lines);
-    let zip = job.fake.inner().blobs["tree"].data.clone();
-    assert_eq!(tree(&stock_unzip(modules, &zip)), uploaded_tree(&big, false));
+    let runner = job.stock_job();
+    let down = runner.run(&stock.download, &[("name", "tree"), ("path", "out")]).unwrap().ok().unwrap();
+    assert!(down.info().contains(&"Artifact download completed successfully."));
+    assert_eq!(tree(&job.workspace.join("out")), uploaded_tree(&big, false));
 }
 
 #[test]
-fn download_unpacks_what_the_stock_writer_made() {
-    let Some(modules) = node_modules() else { return };
+fn download_unpacks_what_the_stock_upload_sent() {
+    let Some(stock) = stock::ready() else { return };
     let job = Job::new("reads-stock");
-    mixed_tree(&job.workspace);
-    let src = job.workspace.join("src");
-    let zip = stock_zip(modules, &src);
-    let id = job.fake.add_artifact("stock", zip, "application/zip");
-    let down = job.run(download::run, &job.env(&[("artifact-ids", &id.to_string()), ("path", "out")]));
+    let big = mixed_tree(&job.workspace);
+    let runner = job.stock_job();
+    let inputs = [("name", "stock"), ("path", "src"), ("include-hidden-files", "true")];
+    let up = runner.run(&stock.upload, &inputs).unwrap().ok().unwrap();
+    let id = up.outputs["artifact-id"].clone();
+    let down = job.run(download::run, &job.env(&[("artifact-ids", &id), ("path", "out")]));
     assert!(!down.failed, "{:#?}", down.lines);
     assert!(down.has("Found 1 artifact(s)"));
-    assert_eq!(tree(&job.workspace.join("out")), tree(&src), "every file and directory, links read through");
+    assert_eq!(tree(&job.workspace.join("out")), uploaded_tree(&big, true), "every file, links read through");
 }

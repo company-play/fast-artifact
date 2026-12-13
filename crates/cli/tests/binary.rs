@@ -1,4 +1,4 @@
-//! The built binary: its commands, exit codes and the bench's `pack`.
+//! The built binary: its commands and exit codes.
 
 mod common;
 
@@ -50,19 +50,5 @@ fn version_and_usage() {
     assert_eq!(text(&version.stdout), format!("fast-artifact {}\n", env!("CARGO_PKG_VERSION")));
     let unknown = binary().arg("unpack").output().unwrap();
     assert_eq!(unknown.status.code(), Some(2));
-    assert!(text(&unknown.stderr).starts_with("usage: fast-artifact upload | download | pack"));
-}
-
-#[test]
-fn pack_is_the_bench_packer_as_before() {
-    let short = binary().arg("pack").output().unwrap();
-    assert_eq!(short.status.code(), Some(2));
-    assert_eq!(text(&short.stderr), "usage: fast-artifact pack <dir> <out.zip|-> [level] [threads] [chunk KiB]\n");
-    let dir = common::scratch("pack");
-    common::write_files(&dir, &[("a.txt", b"hello"), ("d/b.txt", b"world")]);
-    let packed = binary().arg("pack").arg(&dir).arg("-").args(["7", "2"]).output().unwrap();
-    assert_eq!(packed.status.code(), Some(0));
-    let line: serde_json::Value = serde_json::from_slice(&packed.stdout).unwrap();
-    assert_eq!((line["level"].as_u64(), line["threads"].as_u64(), line["entries"].as_u64()), (Some(7), Some(2), Some(2)));
-    assert_eq!(line["raw"].as_u64(), Some(10));
+    assert_eq!(text(&unknown.stderr), "usage: fast-artifact upload | download | --version\n");
 }

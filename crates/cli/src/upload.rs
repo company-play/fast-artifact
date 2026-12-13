@@ -24,7 +24,7 @@ use crate::context::{self, Context};
 const CONNECTIONS: usize = 8;
 
 /// Bytes of input a pack chunk holds, and bytes read at a time from an unzipped file.
-const CHUNK: usize = 4 << 20;
+pub const CHUNK: usize = 4 << 20;
 
 /// Runs the upload; a failure is written as the stock action writes it.
 pub fn run(cx: &Context) {
@@ -193,7 +193,7 @@ fn finalize(cx: &Context, service: &Service, name: &str, uploaded: ghartifact::U
 }
 
 /// The zip's entries in the stock order, each file with its mode, time and size now.
-fn pack_entries(found: &SearchResult) -> Result<Vec<pack::Entry>, Error> {
+pub fn pack_entries(found: &SearchResult) -> Result<Vec<pack::Entry>, Error> {
     let listed = inputs::zip_entries(found)?;
     if listed.is_empty() {
         return Err(Error::Stock("No files were found to upload".to_owned()));

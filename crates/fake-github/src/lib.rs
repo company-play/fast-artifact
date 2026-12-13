@@ -1,4 +1,4 @@
-//! An in-process fake of GitHub's artifact side, on a local port, for tests.
+//! An in-process fake of GitHub's artifact side, on a local port, for tests and the benchmark.
 //!
 //! It answers the artifact service's Twirp JSON methods, Azure block blob uploads (blocks, then
 //! the block list, refusing unknown block ids), ranged and whole reads of blobs, and the two REST
@@ -9,11 +9,16 @@
 //! The REST API lives under `/api`, so `GITHUB_API_URL` is [`Fake::api`]. A blob's content type
 //! is the one its block list was committed with, or the one [`Fake::add_artifact`] gives it; a
 //! blob that is not a zip is also named in `Content-Disposition`, as the service is expected to
-//! name a file uploaded without a zip.
+//! name a file uploaded without a zip. A blob's name is percent-encoded in the URLs handed out
+//! and decoded from the paths asked for, so any artifact name reaches its blob.
+//!
+//! It serves the stock actions' own clients as they are (the Azure storage SDK, the Twirp client
+//! and Octokit), and a [`Network`] set on it paces each connection like a real network.
 
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
+use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -62,15 +67,30 @@ pub struct Stored {
 #[derive(Default)]
 pub struct Blob {
     pub staged: HashMap<String, Vec<u8>>,
-    pub data: Vec<u8>,
+    /// The committed bytes, shared with the reads that send them.
+    pub data: Arc<Vec<u8>>,
     pub content_type: String,
     /// The `Content-Disposition` reads answer with; none when empty.
     pub content_disposition: String,
 }
 
+/// How the fake paces each connection, to stand for a real network on loopback. The default
+/// is no pacing: bytes go as fast as loopback takes them.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Network {
+    /// Bytes a second each connection sends answer bodies at; `None` is unpaced.
+    pub down: Option<f64>,
+    /// Bytes a second each connection reads request bodies at; `None` is unpaced.
+    pub up: Option<f64>,
+    /// How long a new connection waits before it reads its first request: opening it.
+    pub connect: Duration,
+}
+
 /// Everything the fake holds and the failures tests set on it.
 #[derive(Default)]
 pub struct Inner {
+    /// How connections are paced; read when a connection opens and at each body.
+    pub network: Network,
     pub calls: Vec<Call>,
     /// The next this many service calls answer 503.
     pub fail_calls: u32,
@@ -183,7 +203,7 @@ impl Fake {
 
     /// Puts `data` at `/blob/<name>`.
     pub fn put_blob(&self, name: &str, data: Vec<u8>) {
-        self.inner().blobs.insert(name.to_owned(), Blob { data, ..Blob::default() });
+        self.inner().blobs.insert(name.to_owned(), Blob { data: Arc::new(data), ..Blob::default() });
     }
 
     /// Adds a finalized artifact of this run holding `data` with `content_type`, listed with the
@@ -201,13 +221,23 @@ impl Fake {
             job: JOB.to_owned(),
         });
         let content_disposition = disposition(name, content_type);
-        inner.blobs.insert(name.to_owned(), Blob { data, content_type: content_type.to_owned(), content_disposition, ..Blob::default() });
+        let blob = Blob { data: Arc::new(data), content_type: content_type.to_owned(), content_disposition, ..Blob::default() };
+        inner.blobs.insert(name.to_owned(), blob);
         id
     }
 
     /// The download URL of blob `name` signed with `sig`.
     pub fn url(&self, name: &str, sig: u64) -> String {
-        format!("{}/blob/{name}?sv=1&sig={sig}", self.addr)
+        format!("{}/blob/{}?sv=1&sig={sig}", self.addr, encode(name))
+    }
+
+    /// Drops every artifact and blob; ids handed out stay used.
+    pub fn clear(&self) {
+        self.set(|inner| {
+            inner.last_id = next_id(inner) - 1;
+            inner.artifacts.clear();
+            inner.blobs.clear();
+        });
     }
 }
 
@@ -244,8 +274,65 @@ fn signed(inner: &mut Inner, base: &str, name: &str) -> String {
     } else {
         inner.sig
     };
-    format!("{base}/blob/{name}?sv=1&sig={sig}")
+    format!("{base}/blob/{}?sv=1&sig={sig}", encode(name))
 }
+
+/// `text` with every byte but ASCII letters, digits and `-._~` written as `%XX`.
+pub fn encode(text: &str) -> String {
+    text.bytes()
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => char::from(byte).to_string(),
+            _ => format!("%{byte:02X}"),
+        })
+        .collect()
+}
+
+/// `text` with each `%XX` turned back into its byte; a `%` not followed by two hex digits stays.
+pub fn decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        let hex = bytes.get(at + 1..at + 3).and_then(|pair| u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok());
+        match (bytes[at], hex) {
+            (b'%', Some(byte)) => {
+                out.push(byte);
+                at += 3;
+            }
+            (byte, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Paces one body's bytes to a rate, from the moment the body starts.
+struct Pace {
+    rate: Option<f64>,
+    start: Instant,
+    bytes: u64,
+}
+
+impl Pace {
+    fn new(rate: Option<f64>) -> Self {
+        Self { rate, start: Instant::now(), bytes: 0 }
+    }
+
+    /// Counts `n` more bytes and sleeps until the rate allows them.
+    fn take(&mut self, n: usize) {
+        let Some(rate) = self.rate else { return };
+        self.bytes += n as u64;
+        let due = self.start + Duration::from_secs_f64(self.bytes as f64 / rate);
+        if let Some(wait) = due.checked_duration_since(Instant::now()) {
+            thread::sleep(wait);
+        }
+    }
+}
+
+/// Bytes moved between pacing steps.
+const PACE_STEP: usize = 64 << 10;
 
 struct Request {
     method: String,
@@ -255,15 +342,34 @@ struct Request {
     body: Vec<u8>,
 }
 
+/// An answer's body: its own bytes, or a range of a blob's.
+enum Body {
+    Owned(Vec<u8>),
+    Shared(Arc<Vec<u8>>, Range<usize>),
+}
+
+impl Body {
+    fn bytes(&self) -> &[u8] {
+        match self {
+            Self::Owned(bytes) => bytes,
+            Self::Shared(data, range) => &data[range.clone()],
+        }
+    }
+}
+
 struct Answer {
     status: u16,
     headers: Vec<(String, String)>,
-    body: Vec<u8>,
+    body: Body,
 }
 
 impl Answer {
     fn new(status: u16, body: impl Into<Vec<u8>>) -> Self {
-        Self { status, headers: Vec::new(), body: body.into() }
+        Self { status, headers: Vec::new(), body: Body::Owned(body.into()) }
+    }
+
+    fn shared(status: u16, data: &Arc<Vec<u8>>, range: Range<usize>) -> Self {
+        Self { status, headers: Vec::new(), body: Body::Shared(Arc::clone(data), range) }
     }
 
     fn header(mut self, name: &str, value: String) -> Self {
@@ -277,8 +383,10 @@ impl Answer {
 }
 
 fn serve(state: &State, base: &str, stream: TcpStream) {
+    let network = || state.inner.lock().unwrap_or_else(PoisonError::into_inner).network;
+    thread::sleep(network().connect);
     let mut reader = BufReader::new(stream);
-    while let Some(request) = read_request(&mut reader) {
+    while let Some(request) = read_request(&mut reader, network().up) {
         let answer = route(state, base, &request);
         let reason = match answer.status {
             200 => "OK",
@@ -294,19 +402,28 @@ fn serve(state: &State, base: &str, stream: TcpStream) {
             500 => "Internal Server Error",
             _ => "Service Unavailable",
         };
-        let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\n", answer.status, answer.body.len());
+        let body = answer.body.bytes();
+        let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\n", answer.status, body.len());
         for (name, value) in &answer.headers {
             head.push_str(&format!("{name}: {value}\r\n"));
         }
         head.push_str("\r\n");
         let stream = reader.get_mut();
-        if stream.write_all(head.as_bytes()).and_then(|()| stream.write_all(&answer.body)).is_err() {
+        if stream.write_all(head.as_bytes()).is_err() {
             return;
+        }
+        let mut pace = Pace::new(network().down);
+        for piece in body.chunks(PACE_STEP) {
+            pace.take(piece.len());
+            if stream.write_all(piece).is_err() {
+                return;
+            }
         }
     }
 }
 
-fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
+/// Reads one request, its body paced to `up` bytes a second.
+fn read_request(reader: &mut BufReader<TcpStream>, up: Option<f64>) -> Option<Request> {
     let mut line = String::new();
     if reader.read_line(&mut line).ok()? == 0 {
         return None;
@@ -327,14 +444,14 @@ fn read_request(reader: &mut BufReader<TcpStream>) -> Option<Request> {
     }
     let length: usize = headers.get("content-length").map_or(0, |v| v.parse().expect("a numeric Content-Length"));
     let mut body = vec![0; length];
-    reader.read_exact(&mut body).ok()?;
+    let mut pace = Pace::new(up);
+    for piece in body.chunks_mut(PACE_STEP) {
+        reader.read_exact(piece).ok()?;
+        pace.take(piece.len());
+    }
     let (path, query) = target.split_once('?').unwrap_or((&target, ""));
-    let query = query
-        .split('&')
-        .filter_map(|pair| pair.split_once('='))
-        .map(|(k, v)| (k.to_owned(), v.replace("%2B", "+").replace("%2F", "/").replace("%3D", "=")))
-        .collect();
-    Some(Request { method, path: path.to_owned(), query, headers, body })
+    let query = query.split('&').filter_map(|pair| pair.split_once('=')).map(|(k, v)| (decode(k), decode(v))).collect();
+    Some(Request { method, path: decode(path), query, headers, body })
 }
 
 fn route(state: &State, base: &str, request: &Request) -> Answer {
@@ -375,7 +492,7 @@ fn twirp(state: &State, base: &str, method: &str, request: &Request) -> Answer {
                 );
             }
             inner.blobs.insert(name.clone(), Blob::default());
-            json!({"ok": true, "signed_upload_url": format!("{base}/blob/{name}?sv=1&sig=up")})
+            json!({"ok": true, "signed_upload_url": format!("{base}/blob/{}?sv=1&sig=up", encode(&name))})
         }
         "FinalizeArtifact" => {
             let id = next_id(&mut inner);
@@ -533,7 +650,7 @@ fn put_list(state: &State, name: &str, request: &Request) -> Answer {
         };
         data.extend_from_slice(block);
     }
-    blob.data = data;
+    blob.data = Arc::new(data);
     blob.staged.clear();
     blob.content_type = request.headers.get("x-ms-blob-content-type").cloned().unwrap_or_default();
     blob.content_disposition = disposition(name, &blob.content_type);
@@ -561,7 +678,7 @@ fn get_blob(state: &State, name: &str, request: &Request) -> Answer {
         if blob.content_disposition.is_empty() { answer } else { answer.header("Content-Disposition", blob.content_disposition.clone()) }
     };
     let Some(range) = request.headers.get("range") else {
-        return described(Answer::new(200, blob.data.clone()), blob);
+        return described(Answer::shared(200, &blob.data, 0..blob.data.len()), blob);
     };
     let (first, last) = range.strip_prefix("bytes=").and_then(|r| r.split_once('-')).expect("a byte range");
     let first: u64 = first.parse().expect("a numeric range start");
@@ -587,7 +704,7 @@ fn get_blob(state: &State, name: &str, request: &Request) -> Answer {
     let delay = inner.range_delay;
     let last = last.min(total - 1);
     let blob = &inner.blobs[name];
-    let answer = described(Answer::new(206, blob.data[first as usize..=last as usize].to_vec()), blob);
+    let answer = described(Answer::shared(206, &blob.data, first as usize..last as usize + 1), blob);
     drop(inner);
     thread::sleep(delay);
     answer.header("Content-Range", format!("bytes {first}-{last}/{total}"))

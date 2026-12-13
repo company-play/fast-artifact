@@ -1,5 +1,5 @@
-//! Round trips through the zip writers in use, and the same zips through the stock download's
-//! own reader (`unzip-stream` 0.3.4, as `actions/download-artifact` bundles it): the trees,
+//! Round trips through the zip writers in use, and the same zips through the stock download
+//! itself (the pinned `actions/download-artifact` bundle, run by Node against a fake): the trees,
 //! modes included, must match.
 
 mod common;
@@ -14,6 +14,7 @@ use std::sync::OnceLock;
 use std::time::{Duration, SystemTime};
 
 use common::{Node, Raw, build, default_file_mode, listing, mixed, scratch, shasum, small, tree, unpack_file};
+use stock::Stock;
 
 /// The source tree every writer packs.
 fn source() -> PathBuf {
@@ -159,53 +160,22 @@ with zipfile.ZipFile(sink, "w", compression=method) as zf:
     zip
 }
 
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+/// The stock upload's zip of the source, read back from the fake.
+fn stock_zip(stock: &Stock, name: &str) -> PathBuf {
+    let zip = stock.zip_of(source_once(), &scratch(&format!("{name}-job"))).unwrap();
+    write_zip(&zip, name)
 }
 
-/// `node_modules` with `archiver` 7 and `unzip-stream` 0.3.4, or `None` without Node.
-fn node_modules() -> Option<&'static Path> {
-    static MODULES: OnceLock<Option<PathBuf>> = OnceLock::new();
-    MODULES
-        .get_or_init(|| {
-            if Command::new("node").arg("--version").output().is_err() {
-                eprintln!("SKIPPED: `node` is not installed, so the stock action's writer and reader are not run");
-                return None;
-            }
-            let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stock-npm");
-            if !dir.join("node_modules/unzip-stream/package.json").exists() || !dir.join("node_modules/archiver").exists() {
-                fs::create_dir_all(&dir).unwrap();
-                run(Command::new("npm").current_dir(&dir).args([
-                    "install",
-                    "--silent",
-                    "--no-audit",
-                    "--no-fund",
-                    "archiver@7",
-                    "unzip-stream@0.3.4",
-                ]));
-            }
-            Some(dir.join("node_modules"))
-        })
-        .as_deref()
-}
-
-/// The stock upload action's zip, by `bench/stock-zip.js`.
-fn stock_zip(modules: &Path, name: &str) -> PathBuf {
-    let zip = scratch(name).join("archive.zip");
-    run(Command::new("node").env("NODE_PATH", modules).arg(repo().join("bench/stock-zip.js")).arg(source_once()).arg(&zip).arg("6"));
-    zip
-}
-
-/// The stock download's unpacking of `zip`, by `bench/stock-unzip.js`.
-fn stock_unzip(modules: &Path, zip: &Path, name: &str) -> PathBuf {
+/// The stock download's unpacking of `zip`.
+fn stock_unzip(stock: &Stock, zip: &Path, name: &str) -> PathBuf {
     let dest = scratch(name);
-    run(Command::new("node").env("NODE_PATH", modules).arg(repo().join("bench/stock-unzip.js")).arg(zip).arg(&dest));
+    stock.unzip(fs::read(zip).unwrap(), &dest, &scratch(&format!("{name}-job"))).unwrap();
     dest
 }
 
 /// Unpacks `zip` both ways and checks the trees match, modes included.
-fn same_as_stock(modules: &Path, zip: &Path, name: &str) -> BTreeMap<String, Node> {
-    let stock = tree(&stock_unzip(modules, zip, &format!("{name}-stock")));
+fn same_as_stock(stock: &Stock, zip: &Path, name: &str) -> BTreeMap<String, Node> {
+    let stock = tree(&stock_unzip(stock, zip, &format!("{name}-stock")));
     let dest = scratch(&format!("{name}-ours"));
     unpack_file(zip, &dest, small(16 << 10)).unwrap();
     let ours = tree(&dest);
@@ -217,8 +187,8 @@ fn same_as_stock(modules: &Path, zip: &Path, name: &str) -> BTreeMap<String, Nod
 fn zips_from_this_repositorys_pack() {
     let zip = pack_zip();
     round_trip(&zip, "pack-out");
-    if let Some(modules) = node_modules() {
-        same_as_stock(modules, &zip, "pack");
+    if let Some(stock) = stock::ready() {
+        same_as_stock(stock, &zip, "pack");
     }
 }
 
@@ -233,8 +203,8 @@ fn zips_from_info_zip() {
         let zip = info_zip(flags, piped, name);
         assert_eq!(described(&zip), piped, "{name}: data descriptors only when piped");
         round_trip_as(&zip, &format!("{name}-out"), want.clone());
-        if let Some(modules) = node_modules() {
-            same_as_stock(modules, &zip, name);
+        if let Some(stock) = stock::ready() {
+            same_as_stock(stock, &zip, name);
         }
     }
 }
@@ -247,26 +217,29 @@ fn zips_from_python() {
         let zip = python_zip(method, piped, name);
         assert_eq!(described(&zip), piped, "{name}: data descriptors only when piped");
         round_trip(&zip, &format!("{name}-out"));
-        if let Some(modules) = node_modules() {
-            same_as_stock(modules, &zip, name);
+        if let Some(stock) = stock::ready() {
+            same_as_stock(stock, &zip, name);
         }
     }
 }
 
 #[test]
 fn zips_from_the_stock_upload_action() {
-    let Some(modules) = node_modules() else { return };
-    let zip = stock_zip(modules, "stock");
+    let Some(stock) = stock::ready() else { return };
+    let zip = stock_zip(stock, "stock");
     assert!(described(&zip), "archiver streams files with data descriptors");
-    let ours = round_trip(&zip, "stock-out");
-    let stock = same_as_stock(modules, &zip, "stock");
+    // The stock upload leaves empty directories out.
+    let mut want = listing(source_once());
+    want.retain(|name, _| !name.starts_with("empty-dir"));
+    let ours = round_trip_as(&zip, "stock-out", want);
+    let stock = same_as_stock(stock, &zip, "stock");
     // The stock download drops modes: the executable comes out with the default file mode.
     assert_eq!(stock.get("bin/tool"), Some(&Node::File { mode: default_file_mode(&ours), data: mixed(3_000, 1) }));
 }
 
 #[test]
 fn odd_names_modes_and_layouts_match_the_stock_download() {
-    let Some(modules) = node_modules() else { return };
+    let Some(stock) = stock::ready() else { return };
     let mut cp437 = Raw::file("x", b"dos name");
     cp437.name = b"caf\x82 men\xa4.txt".to_vec();
     cp437.utf8 = false;
@@ -295,7 +268,7 @@ fn odd_names_modes_and_layouts_match_the_stock_download() {
         dos,
     ];
     let zip = write_zip(&build(&entries, b"comment", false), "odd");
-    let ours = same_as_stock(modules, &zip, "odd");
+    let ours = same_as_stock(stock, &zip, "odd");
     assert!(matches!(ours.get("a/up-one"), Some(Node::File { data, .. }) if data == b"../b"));
     assert!(matches!(ours.get("backslash-dir\\"), Some(Node::Dir { .. })));
     // Neither sets times from the zip: the entries' DOS times are 1980, the files' times are now.

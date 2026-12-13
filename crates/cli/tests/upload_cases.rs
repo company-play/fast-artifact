@@ -75,7 +75,7 @@ fn archive_false_uploads_one_file_as_it_is_and_refuses_two() {
     assert!(!ran.failed, "{:#?}", ran.lines);
     {
         let state = job.fake.inner();
-        assert_eq!(state.blobs["report.html"].data, page);
+        assert_eq!(*state.blobs["report.html"].data, page);
         assert_eq!(state.blobs["report.html"].content_type, "text/html");
         assert_eq!(state.artifacts[0].name, "report.html");
     }

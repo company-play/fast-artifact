@@ -1,6 +1,6 @@
 # Uploads and downloads the same inputs with the stock actions and with fast-artifact on one
-# runner, checks all four pairings give the source files back, and leaves the step times to
-# compare. Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
+# runner, against GitHub itself, checks the pairings give the source files back, and leaves the
+# step times to compare. The inputs are the benchmark's (bench/README.md). Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
 name: e2e
 on:
   workflow_dispatch:
@@ -24,34 +24,19 @@ jobs:
           set -euo pipefail
           command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
           export PATH="$HOME/.cargo/bin:$PATH"
-          cargo build --release -q
+          cargo build --release -q -p fast-artifact -p bench
           "$FAST_ARTIFACT_BIN" --version; nproc
       - name: inputs
-        run: |
-          set -euo pipefail
-          mkdir -p in/tree in/big in/logs in/random
-          (cd in/tree && npm init -y >/dev/null && npm install --silent typescript webpack react react-dom next eslint prettier @babel/core jest >/dev/null 2>&1)
-          sudo tar -cf - /usr/lib /usr/share 2>/dev/null | head -c 1073741824 > in/big/usr.tar || true
-          head -c 536870912 /dev/urandom > in/random/random.bin
-          python3 -I -c "
-          import random
-          random.seed(7)
-          with open('in/logs/build.log', 'w') as f:
-              n = 0
-              while f.tell() < 536870912:
-                  n += 1
-                  f.write('2026-12-13T09:%02d:%02d.%03dZ %s step %d: compiled module_%d in %d ms (%d of %d)\n' % (n // 60 % 60, n % 60, random.randrange(1000), random.choice(['INFO', 'DEBUG', 'WARN', 'ERROR']), n % 97, random.randrange(5000), random.randrange(9000), n, 4000000))
-          "
-          du -sh in/*; find in -type f | wc -l
+        run: target/release/fast-artifact-bench inputs --work bench-work --only node-modules,one-tar,log,random
 
-      - { name: stock upload tree, uses: actions/upload-artifact@v7, with: { name: stock-tree, path: in/tree, include-hidden-files: true } }
-      - { name: ours upload tree, uses: ./actions/upload, with: { name: ours-tree, path: in/tree, include-hidden-files: true } }
-      - { name: stock upload big, uses: actions/upload-artifact@v7, with: { name: stock-big, path: in/big } }
-      - { name: ours upload big, uses: ./actions/upload, with: { name: ours-big, path: in/big } }
-      - { name: stock upload logs, uses: actions/upload-artifact@v7, with: { name: stock-logs, path: in/logs } }
-      - { name: ours upload logs, uses: ./actions/upload, with: { name: ours-logs, path: in/logs } }
-      - { name: stock upload random, uses: actions/upload-artifact@v7, with: { name: stock-random, path: in/random } }
-      - { name: ours upload random, uses: ./actions/upload, with: { name: ours-random, path: in/random } }
+      - { name: stock upload tree, uses: actions/upload-artifact@v7, with: { name: stock-tree, path: bench-work/inputs/node-modules, include-hidden-files: true } }
+      - { name: ours upload tree, uses: ./actions/upload, with: { name: ours-tree, path: bench-work/inputs/node-modules, include-hidden-files: true } }
+      - { name: stock upload big, uses: actions/upload-artifact@v7, with: { name: stock-big, path: bench-work/inputs/one-tar } }
+      - { name: ours upload big, uses: ./actions/upload, with: { name: ours-big, path: bench-work/inputs/one-tar } }
+      - { name: stock upload logs, uses: actions/upload-artifact@v7, with: { name: stock-logs, path: bench-work/inputs/log } }
+      - { name: ours upload logs, uses: ./actions/upload, with: { name: ours-logs, path: bench-work/inputs/log } }
+      - { name: stock upload random, uses: actions/upload-artifact@v7, with: { name: stock-random, path: bench-work/inputs/random } }
+      - { name: ours upload random, uses: ./actions/upload, with: { name: ours-random, path: bench-work/inputs/random } }
 
       - { name: stock download of stock tree, uses: actions/download-artifact@v8, with: { name: stock-tree, path: out/ss/tree } }
       - { name: ours download of stock tree, uses: ./actions/download, with: { name: stock-tree, path: out/os/tree } }
@@ -68,14 +53,10 @@ jobs:
 
       - name: every pairing gives the source back
         run: |
-          set -euo pipefail
-          for pair in ss os so oo; do
-            for input in tree big logs random; do
-              [ -d "out/$pair/$input" ] || continue
-              diff -r "in/$input" "out/$pair/$input" > /dev/null || { echo "::error::$pair $input differs from its source"; diff -r "in/$input" "out/$pair/$input" | head -5; exit 1; }
-              echo "same: $pair $input"
-            done
-          done
+          target/release/fast-artifact-bench compare bench-work/inputs/node-modules out/ss/tree out/os/tree out/so/tree out/oo/tree
+          target/release/fast-artifact-bench compare bench-work/inputs/one-tar out/ss/big out/os/big out/so/big out/oo/big
+          target/release/fast-artifact-bench compare bench-work/inputs/log out/ss/logs out/oo/logs
+          target/release/fast-artifact-bench compare bench-work/inputs/random out/ss/random out/oo/random
       - name: artifact sizes
         if: always()
         env:

@@ -15,4 +15,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 pack = { path = "../pack" }
+stock = { path = "../stock" }
 dhat = "0.3"
