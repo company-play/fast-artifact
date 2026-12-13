@@ -32,6 +32,7 @@ speed of a single stream.
 | `crates/pardeflate` | Safe chunk compression, inflate and CRC-32 |
 | `crates/zipfmt` | The zip records, written front to back, zip64 included |
 | `crates/pack` | Files into a zip on every core |
+| `crates/unpack` | A zip behind range reads into a directory, fetched and inflated in parallel, as the stock download unpacks it |
 | `crates/cli` | The `fast-artifact` command |
 | `bench/` | Speed and size against the stock action's own zip code |
 | `third_party/` | libdeflate and the patch applied to it |

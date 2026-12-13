@@ -1,11 +1,13 @@
-//! The zip records fast-artifact writes.
+//! The zip records fast-artifact writes and reads.
 //!
 //! [`Writer`] writes a zip front to back, never seeking: each file is a local header, its
 //! DEFLATE data and a data descriptor, as a streaming zip writer has to, and the central
 //! directory follows the last entry. Entries and archives past the 32-bit limits take the
-//! zip64 records.
+//! zip64 records. [`read`] has what a reader needs.
 
 use std::io::{self, Write};
+
+pub mod read;
 
 const LOCAL: u32 = 0x0403_4b50;
 const DESCRIPTOR: u32 = 0x0807_4b50;
