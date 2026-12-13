@@ -1,14 +1,18 @@
 //! The JavaScript entry file of the two actions, kept here as text and written out where it is
 //! run: a runner gives the artifact service's token only to a JavaScript or a container action, so
-//! each action needs a file for Node to start. A release carries the written files; the
-//! repository holds none.
+//! each action needs a file for Node to start. The repository holds none.
+//!
+//! [`write`] puts the file into this repository's two action directories, for a job that builds
+//! the binary itself. [`release`] makes the two release repositories' files: each action at its
+//! repository's root with its entry file and the binaries, which is what `uses:` names.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::{Error, io};
 
-/// The entry file: it starts the binary with its own directory's name, `upload` or `download`.
+/// The entry file: it starts the binary with its own directory's name, `upload` or `download`,
+/// and looks for the release's binaries in `dist` beside that directory.
 pub const ENTRY: &str = r#"// The fast-artifact step: runs the native binary with this action's name, upload or download. The
 // binary reads the inputs (INPUT_*), the runtime token and results URL, GITHUB_OUTPUT and the rest
 // from this action's environment. A runner hands that token only to a JavaScript or a container
@@ -76,6 +80,67 @@ process.exit(run.status)
 /// The two actions' directories under the repository.
 pub const ACTIONS: [&str; 2] = ["upload", "download"];
 
+/// Where the entry file finds a release's binaries when its action is a directory of this
+/// repository, and the action's name there.
+const NESTED: [&str; 2] = ["path.join(__dirname, '..', 'dist',", "[path.basename(__dirname)]"];
+
+/// The organization the release repositories belong to.
+pub const OWNER: &str = "company-play";
+
+/// The release repository of `action`: `upload-artifact` or `download-artifact`.
+pub fn repository(action: &str) -> String {
+    format!("{action}-artifact")
+}
+
+/// The entry file of `action` at the root of its release repository, the binaries in `dist`
+/// under it.
+pub fn entry(action: &str) -> String {
+    assert!(NESTED.iter().all(|part| ENTRY.matches(part).count() == 1), "the entry file names its place once");
+    ENTRY.replace(NESTED[0], "path.join(__dirname, 'dist',").replace(NESTED[1], &format!("['{action}']"))
+}
+
+/// The README of `action`'s release repository.
+fn readme(action: &str) -> String {
+    let name = repository(action);
+    let stock = if action == "upload" { "actions/upload-artifact@v7" } else { "actions/download-artifact@v8" };
+    format!(
+        "# {name}\n\n\
+         A drop-in replacement for `actions/{name}`, several times faster: the same inputs, the same\n\
+         outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
+         ```diff\n- - uses: {stock}\n+ - uses: {OWNER}/{name}@v1\n```\n\n\
+         This repository is a release of [fast-artifact](https://github.com/{OWNER}/fast-artifact): the\n\
+         action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
+         arm64. The source, the benchmark and its numbers are there.\n\n\
+         Built by [Play Compute](https://compute.play.fast): GitHub Actions runners you switch to by\n\
+         changing `runs-on`, billed per millisecond.\n"
+    )
+}
+
+/// Writes each action's release repository under `out`: `<action>-artifact/` with the action's
+/// definition, its entry file, the license, a README, and in `dist/` each of `binaries` as
+/// `fast-artifact-<platform>`, the platform as Node names it (`linux-x64`).
+pub fn release(repo: &Path, out: &Path, binaries: &[(String, PathBuf)]) -> Result<(), Error> {
+    if binaries.is_empty() {
+        return Err(Error::Usage("a release needs a binary: <platform>=<file>, as in linux-x64=target/release/fast-artifact".to_owned()));
+    }
+    for action in ACTIONS {
+        let root = out.join(repository(action));
+        let dist = root.join("dist");
+        fs::create_dir_all(&dist).map_err(io("creating", &dist))?;
+        for (file, text) in [("index.js", entry(action)), ("README.md", readme(action))] {
+            let file = root.join(file);
+            fs::write(&file, text).map_err(io("writing", &file))?;
+        }
+        for (from, to) in [(repo.join(action).join("action.yml"), root.join("action.yml")), (repo.join("LICENSE"), root.join("LICENSE"))] {
+            fs::copy(&from, &to).map_err(io("copying", &from))?;
+        }
+        for (platform, binary) in binaries {
+            fs::copy(binary, dist.join(format!("fast-artifact-{platform}"))).map_err(io("copying", binary))?;
+        }
+    }
+    Ok(())
+}
+
 /// Writes `index.js` into each action's directory under `repo`.
 pub fn write(repo: &Path) -> Result<(), Error> {
     for action in ACTIONS {
@@ -83,4 +148,43 @@ pub fn write(repo: &Path) -> Result<(), Error> {
         fs::write(&file, ENTRY).map_err(io("writing", &file))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_release_entry_names_its_action_and_the_binaries_beside_it() {
+        let entry = entry("download");
+        assert!(
+            entry.contains("const bundled = path.join(__dirname, 'dist', `fast-artifact-${process.platform}-${process.arch}`)"),
+            "{entry}"
+        );
+        assert!(entry.contains("spawnSync(binary, ['download'], {stdio: 'inherit', env: process.env})"), "{entry}");
+        assert!(!entry.contains("basename") && !entry.contains("'..'"), "{entry}");
+    }
+
+    #[test]
+    fn a_release_holds_each_action_at_its_repository_root_with_the_binaries() {
+        let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+        let out = std::env::temp_dir().join(format!("fast-artifact-bench-release-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&out);
+        let binary = repo.join("LICENSE");
+        release(&repo, &out, &[("linux-x64".to_owned(), binary.clone()), ("darwin-arm64".to_owned(), binary.clone())]).unwrap();
+        for (name, action) in [("upload-artifact", "upload"), ("download-artifact", "download")] {
+            let root = out.join(name);
+            let mut files: Vec<String> =
+                fs::read_dir(&root).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
+            files.sort();
+            assert_eq!(files, ["LICENSE", "README.md", "action.yml", "dist", "index.js"]);
+            assert_eq!(fs::read(root.join("action.yml")).unwrap(), fs::read(repo.join(action).join("action.yml")).unwrap());
+            assert_eq!(fs::read_to_string(root.join("index.js")).unwrap(), entry(action));
+            assert_eq!(fs::read(root.join("dist/fast-artifact-linux-x64")).unwrap(), fs::read(&binary).unwrap());
+            assert!(root.join("dist/fast-artifact-darwin-arm64").is_file());
+            assert!(fs::read_to_string(root.join("README.md")).unwrap().contains(&format!("+ - uses: company-play/{name}@v1")));
+        }
+        fs::remove_dir_all(&out).unwrap();
+        assert!(matches!(release(&repo, &out, &[]), Err(Error::Usage(_))));
+    }
 }

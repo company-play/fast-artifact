@@ -45,8 +45,9 @@ Options:
 are; `fast-artifact-bench compare <source> <download>...` checks downloads against their source;
 `fast-artifact-bench launchers` writes the two actions' entry files (`upload/index.js`,
 `download/index.js`), which the repository does not hold; `fast-artifact-bench mark <file> <name>`
-appends the clock and a name to a file. The `e2e` workflow uses all four, and
-`fast-artifact-bench github` to write its results (see Numbers).
+appends the clock and a name to a file; `fast-artifact-bench release <out> <platform>=<binary>...`
+assembles the two release repositories' files (`CONTRIBUTING.md`). The `e2e` workflow uses
+`inputs`, `compare`, `mark`, and `fast-artifact-bench github` to write its results (see Numbers).
 
 ## The stock actions
 
@@ -127,8 +128,8 @@ at the end of this file, between the `bench:start` and `bench:end` comment lines
 
 Whole steps of one job of the [`e2e` workflow](../.github/workflows/e2e.yml) on a 4-CPU runner
 (Play Compute `play-4vcpu`, Ubuntu 24.04), against GitHub's artifact service:
-`actions/upload-artifact@v7` and `actions/download-artifact@v8` next to fast-artifact's two
-actions, defaults on both sides, one step at a time, on three artifacts. GitHub records a step's
+`actions/upload-artifact@v7` and `actions/download-artifact@v8` next to the released
+`company-play/upload-artifact@v1` and `company-play/download-artifact@v1`, defaults on both sides, one step at a time, on three artifacts. GitHub records a step's
 time to the second, so the job takes its own: a step before each measured step, and one after the
 last, only writes the clock, and a step's time is from the one before it to the one after it. That
 is the step whole, with the runner's work between steps, which both sides pay alike. Each side
@@ -157,7 +158,7 @@ for byte. Every step and every artifact's size in bytes is in
 gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runner"
 ```
 
-The job builds fast-artifact and the three inputs, runs every upload and download as a step of its
+The job builds the benchmark and the three inputs, runs every upload and download as a step of its
 own, one at a time, and compares every download with its source. Its last step,
 `fast-artifact-bench github`, reads the clock marks and, from GitHub, the artifacts' sizes, and
 rewrites the table above, `results/github-<label>.md`, and the README's chart

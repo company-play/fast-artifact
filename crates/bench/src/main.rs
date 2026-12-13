@@ -17,6 +17,7 @@ const USAGE: &str = "usage:
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
   fast-artifact-bench compare <source dir> <downloaded dir>...
   fast-artifact-bench launchers
+  fast-artifact-bench release <out dir> <platform>=<binary>...
   fast-artifact-bench mark <file> <name>
   fast-artifact-bench github --only <input,...> --work <dir> --machine <label> --runner <words>";
 
@@ -243,6 +244,15 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("measure") => return measure::main(&args[1..]),
         Some("launchers") => launcher::write(&repo()),
+        Some("release") => match &args[1..] {
+            [out, binaries @ ..] => binaries
+                .iter()
+                .map(|pair| pair.split_once('=').map(|(platform, file)| (platform.to_owned(), PathBuf::from(file))))
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| Error::Usage(USAGE.to_owned()))
+                .and_then(|binaries| launcher::release(&repo(), Path::new(out), &binaries)),
+            [] => Err(Error::Usage(USAGE.to_owned())),
+        },
         Some("mark") => match &args[1..] {
             [file, name] => github::mark(Path::new(file), name),
             _ => Err(Error::Usage(USAGE.to_owned())),

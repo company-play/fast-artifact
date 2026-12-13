@@ -20,13 +20,13 @@ times faster, slightly smaller artifacts, and still an ordinary zip that the sto
 
 ```diff
 - - uses: actions/upload-artifact@v7
-+ - uses: company-play/fast-artifact/upload@v1
++ - uses: company-play/upload-artifact@v1
     with:
       name: build
       path: dist/
 
 - - uses: actions/download-artifact@v8
-+ - uses: company-play/fast-artifact/download@v1
++ - uses: company-play/download-artifact@v1
     with:
       name: build
       path: dist/

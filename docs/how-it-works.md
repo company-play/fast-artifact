@@ -35,5 +35,7 @@
 A runner gives a job's artifact credentials only to JavaScript and container actions, never to a
 `run:` step. A container action runs on Linux only and starts slowly, so each action is a
 JavaScript action whose one file starts the native binary and does nothing else. That file is
-text in `crates/bench/src/launcher.rs`; it is written into `upload/` and `download/` when a
-release is cut, beside the binaries in `dist/`, so the repository itself holds no JavaScript.
+text in `crates/bench/src/launcher.rs`, written out when a release is cut, so this repository
+holds no JavaScript. A release lives in two small repositories, `company-play/upload-artifact` and
+`company-play/download-artifact`: each holds its action's definition, that file, and the binaries
+in `dist/`.

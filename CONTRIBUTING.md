@@ -13,15 +13,23 @@ Issues and pull requests are welcome.
 
 ## Cutting a release
 
-A release is a commit on the `release/v1` branch: `main` plus what a runner needs to run the
-actions without building anything.
+A release is a commit in each of the two release repositories, `company-play/upload-artifact` and
+`company-play/download-artifact`: the action's definition at the root, the file that starts it,
+and the binaries in `dist/`. `uses:` names those repositories; this one holds the source.
 
-1. Build `fast-artifact` for each platform: Linux x64 by the `release build` workflow (against an
-   old glibc), macOS by `cargo build --release --target aarch64-apple-darwin` and
-   `x86_64-apple-darwin`. Strip each and put it in `dist/` as `fast-artifact-<os>-<cpu>`, named
-   as Node names them (`linux-x64`, `darwin-arm64`, `darwin-x64`).
-2. Write the entry files: `cargo run -p bench -- launchers`.
-3. Merge `main` into `release/v1`, force-add `dist/` and the two `index.js`, commit, tag `vX.Y.Z`,
-   move the `v1` tag to it, and publish the GitHub release with the binaries and their SHA-256.
+1. Build `fast-artifact` for each platform, named as Node names them:
+   - `linux-x64` and `linux-arm64`: `cargo zigbuild --release -p fast-artifact --target
+     x86_64-unknown-linux-gnu.2.17`, and the same for `aarch64-unknown-linux-gnu.2.17`, so the
+     binaries run on any glibc from 2.17;
+   - `darwin-arm64` and `darwin-x64`: `cargo build --release -p fast-artifact --target
+     aarch64-apple-darwin`, and the same for `x86_64-apple-darwin`, with
+     `MACOSX_DEPLOYMENT_TARGET=11.0`.
+2. Assemble the two repositories' files:
+   `cargo run -p bench -- release <out> linux-x64=<binary> linux-arm64=<binary> darwin-arm64=<binary> darwin-x64=<binary>`.
+3. Commit each `<out>/<name>` as its repository's `main`, tag it `vX.Y.Z` and move `v1` to it.
+4. Tag this repository `vX.Y.Z` at the commit the binaries were built from, and publish its GitHub
+   release with the binaries and their SHA-256.
+5. Start the `e2e` workflow once, which measures the release (`bench/README.md`), and commit the
+   results it keeps.
 
 By contributing you agree that your contribution is under the MIT license of this repository.
