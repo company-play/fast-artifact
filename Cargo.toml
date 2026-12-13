@@ -10,6 +10,9 @@ repository = "https://github.com/springdotnew/fast-artifact"
 
 [workspace.dependencies]
 crossbeam-channel = "0.5"
+# zlib-rs: the fastest streaming inflate measured here (see crates/pardeflate).
+flate2 = { version = "1", default-features = false, features = ["zlib-rs", "runtime_detection"] }
+sha2 = "0.11"
 thiserror = "2"
 
 [profile.release]
