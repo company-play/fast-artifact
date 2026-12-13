@@ -1,0 +1,90 @@
+# Uploads and downloads the same inputs with the stock actions and with fast-artifact on one
+# runner, checks all four pairings give the source files back, and leaves the step times to
+# compare. Started by hand: `gh workflow run e2e.yml -f runner=<label>`.
+name: e2e
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The runner label to run on
+        default: ubuntu-latest
+permissions:
+  actions: write
+  contents: read
+jobs:
+  e2e:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 60
+    env:
+      FAST_ARTIFACT_BIN: ${{ github.workspace }}/target/release/fast-artifact
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: |
+          set -euo pipefail
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --release -q
+          "$FAST_ARTIFACT_BIN" --version; nproc
+      - name: inputs
+        run: |
+          set -euo pipefail
+          mkdir -p in/tree in/big in/logs in/random
+          (cd in/tree && npm init -y >/dev/null && npm install --silent typescript webpack react react-dom next eslint prettier @babel/core jest >/dev/null 2>&1)
+          sudo tar -cf - /usr/lib /usr/share 2>/dev/null | head -c 1073741824 > in/big/usr.tar || true
+          head -c 536870912 /dev/urandom > in/random/random.bin
+          python3 -I -c "
+          import random
+          random.seed(7)
+          with open('in/logs/build.log', 'w') as f:
+              n = 0
+              while f.tell() < 536870912:
+                  n += 1
+                  f.write('2026-12-13T09:%02d:%02d.%03dZ %s step %d: compiled module_%d in %d ms (%d of %d)\n' % (n // 60 % 60, n % 60, random.randrange(1000), random.choice(['INFO', 'DEBUG', 'WARN', 'ERROR']), n % 97, random.randrange(5000), random.randrange(9000), n, 4000000))
+          "
+          du -sh in/*; find in -type f | wc -l
+
+      - { name: stock upload tree, uses: actions/upload-artifact@v7, with: { name: stock-tree, path: in/tree, include-hidden-files: true } }
+      - { name: ours upload tree, uses: ./actions/upload, with: { name: ours-tree, path: in/tree, include-hidden-files: true } }
+      - { name: stock upload big, uses: actions/upload-artifact@v7, with: { name: stock-big, path: in/big } }
+      - { name: ours upload big, uses: ./actions/upload, with: { name: ours-big, path: in/big } }
+      - { name: stock upload logs, uses: actions/upload-artifact@v7, with: { name: stock-logs, path: in/logs } }
+      - { name: ours upload logs, uses: ./actions/upload, with: { name: ours-logs, path: in/logs } }
+      - { name: stock upload random, uses: actions/upload-artifact@v7, with: { name: stock-random, path: in/random } }
+      - { name: ours upload random, uses: ./actions/upload, with: { name: ours-random, path: in/random } }
+
+      - { name: stock download of stock tree, uses: actions/download-artifact@v8, with: { name: stock-tree, path: out/ss/tree } }
+      - { name: ours download of stock tree, uses: ./actions/download, with: { name: stock-tree, path: out/os/tree } }
+      - { name: stock download of ours tree, uses: actions/download-artifact@v8, with: { name: ours-tree, path: out/so/tree } }
+      - { name: ours download of ours tree, uses: ./actions/download, with: { name: ours-tree, path: out/oo/tree } }
+      - { name: stock download of stock big, uses: actions/download-artifact@v8, with: { name: stock-big, path: out/ss/big } }
+      - { name: ours download of stock big, uses: ./actions/download, with: { name: stock-big, path: out/os/big } }
+      - { name: stock download of ours big, uses: actions/download-artifact@v8, with: { name: ours-big, path: out/so/big } }
+      - { name: ours download of ours big, uses: ./actions/download, with: { name: ours-big, path: out/oo/big } }
+      - { name: stock download of stock logs, uses: actions/download-artifact@v8, with: { name: stock-logs, path: out/ss/logs } }
+      - { name: ours download of ours logs, uses: ./actions/download, with: { name: ours-logs, path: out/oo/logs } }
+      - { name: stock download of stock random, uses: actions/download-artifact@v8, with: { name: stock-random, path: out/ss/random } }
+      - { name: ours download of ours random, uses: ./actions/download, with: { name: ours-random, path: out/oo/random } }
+
+      - name: every pairing gives the source back
+        run: |
+          set -euo pipefail
+          for pair in ss os so oo; do
+            for input in tree big logs random; do
+              [ -d "out/$pair/$input" ] || continue
+              diff -r "in/$input" "out/$pair/$input" > /dev/null || { echo "::error::$pair $input differs from its source"; diff -r "in/$input" "out/$pair/$input" | head -5; exit 1; }
+              echo "same: $pair $input"
+            done
+          done
+      - name: artifact sizes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | "SIZE \(.name) \(.size_in_bytes)"'
+      - name: delete the artifacts
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[].id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done
