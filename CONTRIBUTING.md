@@ -17,7 +17,8 @@ A release is a commit in each of the two release repositories, `company-play/upl
 `company-play/download-artifact`: the action's definition at the root, the file that starts it,
 and the binaries in `dist/`. `uses:` names those repositories; this one holds the source.
 
-1. Build `fast-artifact` for each platform, named as Node names them:
+1. Set the version in `Cargo.toml`, in the README's diff and in the `e2e` workflow's `uses:`
+   lines. Build `fast-artifact` for each platform, named as Node names them:
    - `linux-x64` and `linux-arm64`: `cargo zigbuild --release -p fast-artifact --target
      x86_64-unknown-linux-gnu.2.17`, and the same for `aarch64-unknown-linux-gnu.2.17`, so the
      binaries run on any glibc from 2.17. Zig turns 512-bit vectors off unless told otherwise,
@@ -28,7 +29,8 @@ and the binaries in `dist/`. `uses:` names those repositories; this one holds th
      `MACOSX_DEPLOYMENT_TARGET=11.0`.
 2. Assemble the two repositories' files:
    `cargo run -p bench -- release <out> linux-x64=<binary> linux-arm64=<binary> darwin-arm64=<binary> darwin-x64=<binary>`.
-3. Commit each `<out>/<name>` as its repository's `main`, tag it `vX.Y.Z` and move `v1` to it.
+3. Commit each `<out>/<name>` as its repository's `main` and tag it `vX.Y.Z`. Publish that tag's
+   GitHub release there with "Publish this Action to the GitHub Marketplace" ticked.
 4. Tag this repository `vX.Y.Z` at the commit the binaries were built from, and publish its GitHub
    release with the binaries' SHA-256 (`shasum -a 256 dist/*` in either release repository).
 5. Start the `e2e` workflow once, which measures the release (`bench/README.md`), and commit the

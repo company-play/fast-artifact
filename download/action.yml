@@ -1,6 +1,9 @@
 name: 'fast-artifact download'
 description: 'Download build artifacts like actions/download-artifact, fetched in parallel ranges'
 author: 'Play'
+branding:
+  icon: 'download-cloud'
+  color: 'blue'
 inputs:
   name:
     description: 'Name of the artifact to download. If unspecified, all artifacts for the run are downloaded.'

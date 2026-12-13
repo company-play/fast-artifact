@@ -103,11 +103,12 @@ pub fn entry(action: &str) -> String {
 fn readme(action: &str) -> String {
     let name = repository(action);
     let stock = if action == "upload" { "actions/upload-artifact@v7" } else { "actions/download-artifact@v8" };
+    let version = env!("CARGO_PKG_VERSION");
     format!(
         "# {name}\n\n\
          A drop-in replacement for `actions/{name}`, several times faster: the same inputs, the same\n\
          outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
-         ```diff\n- - uses: {stock}\n+ - uses: {OWNER}/{name}@v1\n```\n\n\
+         ```diff\n- - uses: {stock}\n+ - uses: {OWNER}/{name}@v{version}\n```\n\n\
          This repository is a release of [fast-artifact](https://github.com/{OWNER}/fast-artifact): the\n\
          action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
          arm64. The source, the benchmark and its numbers are there.\n\n\
@@ -182,7 +183,11 @@ mod tests {
             assert_eq!(fs::read_to_string(root.join("index.js")).unwrap(), entry(action));
             assert_eq!(fs::read(root.join("dist/fast-artifact-linux-x64")).unwrap(), fs::read(&binary).unwrap());
             assert!(root.join("dist/fast-artifact-darwin-arm64").is_file());
-            assert!(fs::read_to_string(root.join("README.md")).unwrap().contains(&format!("+ - uses: company-play/{name}@v1")));
+            assert!(
+                fs::read_to_string(root.join("README.md"))
+                    .unwrap()
+                    .contains(&format!("+ - uses: company-play/{name}@v{}\n", env!("CARGO_PKG_VERSION")))
+            );
         }
         fs::remove_dir_all(&out).unwrap();
         assert!(matches!(release(&repo, &out, &[]), Err(Error::Usage(_))));
