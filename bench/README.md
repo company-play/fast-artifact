@@ -90,6 +90,7 @@ Built under `--work` on first use and kept.
 | `system-tree` | `/usr/lib` and `/usr/share` copied up to 1 GiB, links kept, dangling ones dropped; Linux only |
 | `one-tar` | The system tree as one tar file |
 | `build-outputs` | This repository's `target/release`, or `--build-outputs` |
+| `playwright` | The HTML report of a generated Playwright suite of 24 tests on generated pages, with traces, videos and screenshots on; needs Chromium, which it installs |
 | `log` | 512 MiB of build-log-like lines from a fixed seed |
 | `random` | 512 MiB from a fixed-seed generator |
 | `file-4k`, `file-1m`, `file-8m`, `file-64m`, `file-512m` | The first 4 KiB, 1, 8, 64 and 512 MiB of the tar |

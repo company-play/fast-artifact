@@ -69,6 +69,7 @@ fn describe(row: &Row) -> String {
         "system-tree" => format!("System tree, {} files, links followed", count(row.files)),
         "one-tar" => format!("One {} tar", size_words(row.input_bytes)),
         "build-outputs" => format!("Rust build outputs, {} files", count(row.files)),
+        "playwright" => format!("Playwright report, {} files", count(row.files)),
         "log" => format!("One {} build log", size_words(row.input_bytes)),
         "random" => format!("{} of random bytes", size_words(row.input_bytes)),
         other if other.starts_with("file-") => format!("One {} file", size_words(row.input_bytes)),

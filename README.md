@@ -9,28 +9,34 @@ faster, slightly smaller artifacts, and still an ordinary zip that the stock act
   <img src="docs/bench-light.svg" alt="Upload and download step times, stock actions against fast-artifact: uploads 3.7 to 6.1 times faster, downloads 3.4 to 11.7 times faster" width="860">
 </picture>
 
-Artifacts came out 1.5% to 9.2% smaller on compressible inputs. Every pairing with the stock
-actions gave the files back byte for byte. [Numbers and method](bench/README.md).
+[Numbers and method](bench/README.md)
 
-## Usage
+## Switch
 
-No release yet. Once there is one, change the action and nothing else:
+```diff
+- - uses: actions/upload-artifact@v7
++ - uses: springdotnew/fast-artifact/actions/upload@v1
+    with:
+      name: build
+      path: dist/
 
-```yaml
-- uses: springdotnew/fast-artifact/actions/upload@v1    # was actions/upload-artifact
-  with:
-    name: build
-    path: dist/
-
-- uses: springdotnew/fast-artifact/actions/download@v1  # was actions/download-artifact
-  with:
-    name: build
-    path: dist/
+- - uses: actions/download-artifact@v8
++ - uses: springdotnew/fast-artifact/actions/download@v1
+    with:
+      name: build
+      path: dist/
 ```
 
-[How it works](docs/how-it-works.md) | [Compatibility](docs/compatibility.md) |
-[Contributing](CONTRIBUTING.md) | [Security](SECURITY.md)
+Same inputs, same outputs. Either side reads what the other uploaded.
+[Compatibility](docs/compatibility.md) | [How it works](docs/how-it-works.md)
 
-Built by [Play Compute](https://compute.play.fast), fast CI runners for GitHub Actions.
+## Faster runners too
 
-MIT, see [`LICENSE`](LICENSE) and [`THIRD_PARTY.md`](THIRD_PARTY.md).
+fast-artifact is built by **[Play Compute](https://compute.play.fast)**: GitHub Actions runners
+you switch to by changing `runs-on`, billed per millisecond.
+
+**[Try Play Compute](https://compute.play.fast)**
+
+---
+
+MIT, see [`LICENSE`](LICENSE) and [`THIRD_PARTY.md`](THIRD_PARTY.md). [Contributing](CONTRIBUTING.md) | [Security](SECURITY.md)

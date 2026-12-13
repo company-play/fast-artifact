@@ -6,6 +6,7 @@
 //! | `system-tree` | `/usr/lib` and `/usr/share` copied up to 1 GiB, links kept, dangling ones dropped; Linux only |
 //! | `one-tar` | `system-tree` as one tar file |
 //! | `build-outputs` | this repository's `target/release`, or a named directory |
+//! | `playwright` | the HTML report of a generated Playwright suite, traces, videos and screenshots on |
 //! | `log` | 512 MiB of build-log-like text from a fixed seed |
 //! | `random` | 512 MiB from a fixed-seed generator |
 //! | `file-4k` to `file-512m` | the first 4 KiB, 1, 8, 64 and 512 MiB of the tar, one file each |
@@ -22,8 +23,20 @@ use std::process::Command;
 use crate::{Error, io};
 
 /// Every input, in the order they are run.
-pub const NAMES: [&str; 11] =
-    ["node-modules", "system-tree", "one-tar", "build-outputs", "log", "random", "file-4k", "file-1m", "file-8m", "file-64m", "file-512m"];
+pub const NAMES: [&str; 12] = [
+    "node-modules",
+    "system-tree",
+    "one-tar",
+    "build-outputs",
+    "playwright",
+    "log",
+    "random",
+    "file-4k",
+    "file-1m",
+    "file-8m",
+    "file-64m",
+    "file-512m",
+];
 
 /// The packages of `node-modules`, pinned.
 pub const NPM_PACKAGES: [&str; 9] = [
@@ -37,6 +50,74 @@ pub const NPM_PACKAGES: [&str; 9] = [
     "@babel/core@8.1.7",
     "jest@30.5.2",
 ];
+
+/// The Playwright release of `playwright`, pinned.
+pub const PLAYWRIGHT: &str = "@playwright/test@1.66.0";
+
+/// The suite's settings: every test keeps its trace, its video and its screenshots, as a
+/// project that uploads its report for debugging sets them.
+const PLAYWRIGHT_CONFIG: &str = r"module.exports = {
+  testDir: './tests',
+  outputDir: './test-results',
+  workers: 2,
+  reporter: [['html', { outputFolder: './playwright-report', open: 'never' }]],
+  use: { trace: 'on', video: 'on', screenshot: 'on', viewport: { width: 1280, height: 720 } },
+};
+";
+
+/// The suite: 24 tests, each on a generated page with a table and a moving drawing, typing,
+/// clicking and scrolling through it. Nothing is fetched and the pages depend only on the test's
+/// number.
+const PLAYWRIGHT_SPEC: &str = r#"const { test, expect } = require('@playwright/test');
+
+function page_of(n) {
+  let seed = 1000 + n;
+  const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648);
+  const word = () => Array.from({ length: 3 + (next() % 8) }, () => String.fromCharCode(97 + (next() % 26))).join('');
+  const rows = Array.from({ length: 400 }, (_, row) =>
+    `<tr><td>row ${row}</td><td>${word()} ${word()}</td><td>${next() % 100000}</td><td>${word()}@${word()}.test</td></tr>`).join('');
+  return `<!doctype html><title>suite ${n}</title>
+    <style>body{font:14px sans-serif;margin:16px} td{padding:4px 12px;border-bottom:1px solid #ddd}
+    button{margin-right:8px;padding:6px 14px} canvas{display:block;margin:12px 0;border:1px solid #ccc}</style>
+    <input id="search" placeholder="search"><span id="status">tab 0</span>
+    <div>${[0, 1, 2, 3].map(tab => `<button id="tab-${tab}">tab ${tab}</button>`).join('')}</div>
+    <canvas id="drawing" width="1200" height="260"></canvas>
+    <table>${rows}</table>
+    <script>
+      for (const tab of [0, 1, 2, 3]) document.getElementById('tab-' + tab).onclick = () => {
+        document.getElementById('status').textContent = 'tab ' + tab;
+        document.body.style.background = ['#fff', '#f4f8ff', '#fff8f0', '#f3fff4'][tab];
+      };
+      const drawing = document.getElementById('drawing').getContext('2d');
+      let frame = 0;
+      (function draw() {
+        frame += 1;
+        drawing.fillStyle = 'rgba(255,255,255,0.2)'; drawing.fillRect(0, 0, 1200, 260);
+        for (let shape = 0; shape < 40; shape++) {
+          drawing.fillStyle = 'hsl(' + ((shape * 9 + frame * 3 + ${n} * 15) % 360) + ',70%,55%)';
+          drawing.beginPath();
+          drawing.arc((shape * 31 + frame * (2 + shape % 5)) % 1200, 130 + 100 * Math.sin((frame + shape * 20) / 25), 8 + shape % 14, 0, 7);
+          drawing.fill();
+        }
+        requestAnimationFrame(draw);
+      })();
+    </script>`;
+}
+
+for (let n = 0; n < 24; n++) {
+  test(`suite ${n}`, async ({ page }, info) => {
+    await page.setContent(page_of(n));
+    for (let step = 0; step < 10; step++) {
+      await page.fill('#search', `row ${step * 7 + n}`);
+      await page.click(`#tab-${step % 4}`);
+      await expect(page.locator('#status')).toHaveText(`tab ${step % 4}`);
+      await page.mouse.wheel(0, 500);
+      await page.waitForTimeout(150);
+      if (step % 3 === 0) await info.attach(`step ${step}`, { body: await page.screenshot(), contentType: 'image/png' });
+    }
+  });
+}
+"#;
 
 /// Dependencies of [`NPM_PACKAGES`] resolve to what was published before this date, so the
 /// tree is the same every time.
@@ -174,6 +255,7 @@ impl Inputs {
             "system-tree" => self.system_tree(&partial),
             "one-tar" => self.one_tar(&partial),
             "build-outputs" => self.copy(&self.build_outputs, &partial.join("release")),
+            "playwright" => self.playwright(&partial),
             "log" => generate(&partial.join("build.log"), |out| write_log(out, self.cap.unwrap_or(BIG), LOG_SEED)),
             "random" => generate(&partial.join("random.bin"), |out| write_random(out, self.cap.unwrap_or(BIG), RANDOM_SEED)),
             _ => match LADDER.iter().find(|(rung, _)| *rung == name) {
@@ -204,6 +286,47 @@ impl Inputs {
         let mut npm = Command::new("npm");
         npm.current_dir(into).args(["install", "--no-audit", "--no-fund", "--silent", "--before", NPM_BEFORE]).args(NPM_PACKAGES);
         run(&mut npm)?;
+        Ok(Built::Ready(into.to_path_buf()))
+    }
+
+    /// Runs the generated suite in a project beside the inputs and keeps its HTML report, the
+    /// directory a workflow uploads as `playwright-report`.
+    fn playwright(&self, into: &Path) -> Result<Built, Error> {
+        if let Some(cap) = self.cap {
+            return match (Self { cap: None, ..self.clone() }).get("playwright")? {
+                Built::Ready(source) => copy_capped(&source, into, cap),
+                skipped @ Built::Skipped(_) => Ok(skipped),
+            };
+        }
+        let project = self.work.join("playwright-project");
+        if project.exists() {
+            fs::remove_dir_all(&project).map_err(io("removing", &project))?;
+        }
+        let tests = project.join("tests");
+        fs::create_dir_all(&tests).map_err(io("creating", &tests))?;
+        for (file, text) in [
+            (project.join("package.json"), "{\"name\": \"bench-input\", \"private\": true}\n"),
+            (project.join("playwright.config.js"), PLAYWRIGHT_CONFIG),
+            (tests.join("suite.spec.js"), PLAYWRIGHT_SPEC),
+        ] {
+            fs::write(&file, text).map_err(io("writing", &file))?;
+        }
+        let mut install = Command::new("npm");
+        install.current_dir(&project).args(["install", "--no-audit", "--no-fund", "--silent", PLAYWRIGHT]);
+        run(&mut install)?;
+        let mut browser = Command::new("npx");
+        browser.current_dir(&project).args(["playwright", "install", "chromium"]);
+        if cfg!(target_os = "linux") {
+            browser.arg("--with-deps");
+        }
+        run(&mut browser)?;
+        let mut suite = Command::new("npx");
+        suite.current_dir(&project).args(["playwright", "test"]);
+        run(&mut suite)?;
+        let report = project.join("playwright-report");
+        let target = into.join("playwright-report");
+        fs::rename(&report, &target).map_err(io("moving", &report))?;
+        fs::remove_dir_all(&project).map_err(io("removing", &project))?;
         Ok(Built::Ready(into.to_path_buf()))
     }
 
