@@ -1,0 +1,21 @@
+[package]
+name = "stock"
+description = "The stock artifact actions, fetched at a pinned release and run by Node against a fake"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+fake-github = { path = "../fake-github" }
+base64.workspace = true
+flate2.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+yaml-rust2.workspace = true
+
+[dev-dependencies]
+flate2.workspace = true
+tar.workspace = true
