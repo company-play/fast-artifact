@@ -1,6 +1,7 @@
 //! The artifact service's Twirp JSON methods.
 
 use std::fmt;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -12,7 +13,7 @@ use ureq::Agent;
 
 use crate::http::{self, network_code};
 use crate::time::{format_timestamp, parse_timestamp};
-use crate::{Error, Failure};
+use crate::{Error, Failure, Level, Log};
 
 /// The Twirp service every method belongs to.
 const SERVICE: &str = "github.actions.results.api.v1.ArtifactService";
@@ -107,7 +108,7 @@ pub struct Config {
     /// How calls are tried again.
     pub retry: TwirpRetry,
     /// Where the lines a user sees go, such as a retry's announcement.
-    pub log: fn(&str),
+    pub log: Log,
 }
 
 impl fmt::Debug for Config {
@@ -135,13 +136,17 @@ impl Config {
         let results_url = origin(&present("ACTIONS_RESULTS_URL")?)?;
         let ids = BackendIds::from_token(&token)?;
         let user_agent = user_agent(var("ACTIONS_ORCHESTRATION_ID").as_deref());
-        Ok(Self { results_url, token, ids, user_agent, retry: TwirpRetry::default(), log: stderr })
+        Ok(Self { results_url, token, ids, user_agent, retry: TwirpRetry::default(), log: stderr() })
     }
 }
 
-/// Prints a line to standard error, where a step's log shows it.
-fn stderr(line: &str) {
-    eprintln!("{line}");
+/// Lines to standard error, where a step's log shows them; debug lines are left out.
+fn stderr() -> Log {
+    Arc::new(|level, line| {
+        if level != Level::Debug {
+            eprintln!("{line}");
+        }
+    })
 }
 
 /// The `User-Agent` sent: the stock client's, this crate's, and the orchestration id the runner
@@ -304,16 +309,26 @@ impl Service {
         let artifact = self.newest(name).ok_or_else(|| Error::NotFound(format!("Artifact not found for name: {name}")))??;
         let request = NamedRequest { ids: WireIds::of(&artifact.ids), name: &artifact.name };
         let answer: DeleteResponse = self.call("DeleteArtifact", &request)?;
-        (self.config.log)(&format!("Artifact '{name}' (ID: {}) deleted", answer.artifact_id));
+        (self.config.log)(Level::Info, &format!("Artifact '{name}' (ID: {}) deleted", answer.artifact_id));
         Ok(answer.artifact_id)
     }
 
-    /// The newest artifact named `name`, `None` when there is none.
+    /// The newest artifact named `name`, `None` when there is none; several write the debug
+    /// line `@actions/artifact` writes.
     fn newest(&self, name: &str) -> Option<Result<Artifact, Error>> {
-        match self.list(&Filter::Name(name.to_owned())) {
-            Ok(found) => found.into_iter().max_by_key(|artifact| artifact.id).map(Ok),
-            Err(error) => Some(Err(error)),
+        let found = match self.list(&Filter::Name(name.to_owned())) {
+            Ok(found) => found,
+            Err(error) => return Some(Err(error)),
+        };
+        let several = found.len() > 1;
+        let newest = found.into_iter().max_by_key(|artifact| artifact.id)?;
+        if several {
+            (self.config.log)(
+                Level::Debug,
+                &format!("More than one artifact found for a single name, returning newest (id: {})", newest.id),
+            );
         }
+        Some(Ok(newest))
     }
 
     fn wire_ids(&self) -> WireIds<'_> {
@@ -346,12 +361,15 @@ impl Service {
             if waited + wait > retry.max_total {
                 return Err(fail(Failure::WaitExceeded { wait_ms: wait.as_millis(), max_ms: retry.max_total.as_millis(), last: message }));
             }
-            (self.config.log)(&format!(
-                "Attempt {} of {} failed with error: {message}. Retrying request in {} ms...",
-                attempt + 1,
-                retry.attempts,
-                wait.as_millis()
-            ));
+            (self.config.log)(
+                Level::Info,
+                &format!(
+                    "Attempt {} of {} failed with error: {message}. Retrying request in {} ms...",
+                    attempt + 1,
+                    retry.attempts,
+                    wait.as_millis()
+                ),
+            );
             thread::sleep(wait);
             waited += wait;
         }

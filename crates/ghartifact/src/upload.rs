@@ -30,6 +30,19 @@ pub struct UploadOptions {
     pub retry: Retry,
     /// The `User-Agent` header.
     pub user_agent: String,
+    /// Told the bytes sent so far after every block sent.
+    pub progress: Option<Progress>,
+}
+
+/// Called with the bytes of every block sent so far, each time one more block is sent, as the
+/// Azure storage SDK's `onProgress` is. Calls never overlap, and the count only grows.
+#[derive(Clone)]
+pub struct Progress(pub Arc<dyn Fn(u64) + Send + Sync>);
+
+impl std::fmt::Debug for Progress {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Progress")
+    }
 }
 
 impl Default for UploadOptions {
@@ -41,6 +54,7 @@ impl Default for UploadOptions {
             content_type: "application/zip".to_owned(),
             retry: Retry::default(),
             user_agent: crate::user_agent(None),
+            progress: None,
         }
     }
 }
@@ -70,12 +84,24 @@ struct Shared {
     stop: AtomicBool,
     /// The first block's failure.
     failure: Mutex<Option<Error>>,
+    /// Bytes of the blocks sent so far.
+    sent: Mutex<u64>,
 }
 
 impl Shared {
     fn fail(&self, error: Error) {
         lock(&self.failure).get_or_insert(error);
         self.stop.store(true, Ordering::SeqCst);
+    }
+
+    /// Counts a block of `len` bytes sent and tells `progress`, under the count's lock so the
+    /// calls come one at a time and in order.
+    fn sent(&self, len: usize, progress: Option<&Progress>) {
+        let mut sent = lock(&self.sent);
+        *sent += len as u64;
+        if let Some(progress) = progress {
+            (progress.0)(*sent);
+        }
     }
 }
 
@@ -86,6 +112,7 @@ impl Shared {
 /// (`PUT <url>&comp=block&blockid=<id>`). At most `connections + queue + 1` blocks are held:
 /// `write` waits while every sending thread is busy and the queue is full. [`BlockUpload::finish`]
 /// commits the block list. The SHA-256 is taken on the writer's thread as bytes arrive.
+/// [`UploadOptions::progress`] hears the bytes sent after each block.
 pub struct BlockUpload {
     url: String,
     agent: Agent,
@@ -118,6 +145,7 @@ impl BlockUpload {
                 url: url.to_owned(),
                 prefix: prefix.clone(),
                 retry: options.retry,
+                progress: options.progress.clone(),
                 shared: Arc::clone(&shared),
             };
             let receiver = receiver.clone();
@@ -150,6 +178,12 @@ impl BlockUpload {
     /// Full blocks waiting for a sending thread, not yet being sent.
     pub fn waiting(&self) -> usize {
         self.sender.as_ref().map_or(0, Sender::len)
+    }
+
+    /// Stops sending and commits nothing; the block failure that stopped the upload, if one did.
+    pub fn abort(mut self) -> Option<Error> {
+        self.shared.stop.store(true, Ordering::SeqCst);
+        self.close().err()
     }
 
     /// Sends what is left, waits for every block and commits the block list.
@@ -253,6 +287,7 @@ struct Sending {
     url: String,
     prefix: String,
     retry: Retry,
+    progress: Option<Progress>,
     shared: Arc<Shared>,
 }
 
@@ -268,8 +303,9 @@ impl Sending {
             let url = with_query(&self.url, &format!("comp=block&blockid={}", percent(&id)));
             let headers = [("Content-Type", "application/octet-stream"), ("x-ms-version", STORAGE_VERSION)];
             let put = Put { action: "uploading a block to", url: &url, body: &block, headers: &headers };
-            if let Err(error) = http::put(&self.agent, &put, &self.retry) {
-                self.shared.fail(error);
+            match http::put(&self.agent, &put, &self.retry) {
+                Ok(()) => self.shared.sent(block.len(), self.progress.as_ref()),
+                Err(error) => self.shared.fail(error),
             }
         }
     }

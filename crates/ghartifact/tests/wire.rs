@@ -7,7 +7,10 @@ use std::thread;
 use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use fake_github::{self as fake, Fake};
-use ghartifact::{BackendIds, Blob, BlobOptions, BlockUpload, Config, Filter, Retry, Service, TwirpRetry, UploadOptions, user_agent};
+use ghartifact::{
+    BackendIds, Blob, BlobOptions, BlockUpload, Config, Filter, Level, Progress, Rest, RestArtifact, RestConfig, RestRetry, Retry, Run,
+    Service, TwirpRetry, UploadOptions, user_agent,
+};
 use sha2::{Digest, Sha256};
 
 fn service(fake: &Fake) -> Service {
@@ -17,7 +20,7 @@ fn service(fake: &Fake) -> Service {
         ids: BackendIds { run: "run-a".into(), job: "job-a".into() },
         user_agent: user_agent(None),
         retry: TwirpRetry { attempts: 5, base: Duration::from_millis(1), multiplier: 1.5, max_total: Duration::from_secs(1) },
-        log: |_| {},
+        log: Arc::new(|_, _| {}),
     })
 }
 
@@ -185,7 +188,16 @@ fn a_failed_block_is_sent_again_and_one_that_keeps_failing_fails_the_upload() {
     });
     let mut upload = BlockUpload::new(&fake.url("never", 0), upload_options(2, 2)).unwrap();
     upload.write_all(&data).unwrap();
-    let error = upload.finish().unwrap_err().to_string();
+    let start = Instant::now();
+    let written = loop {
+        if let Err(error) = upload.write_all(&data[..1]) {
+            break error.to_string();
+        }
+        assert!(start.elapsed() < Duration::from_secs(5), "writes go on after the block failed");
+        thread::sleep(Duration::from_millis(1));
+    };
+    assert!(written.starts_with("uploading a block to "), "a write after the failure fails with it: {written}");
+    let error = upload.abort().unwrap().to_string();
     assert!(error.starts_with("uploading a block to "), "{error}");
     assert!(error.contains("/blob/never: HTTP 500: <Error><Code>InternalError"), "{error}");
     assert!(!error.contains("sig="), "the signature stays out of errors");
@@ -316,4 +328,108 @@ fn a_failed_range_is_read_again_on_a_new_connection_then_fails_loudly() {
     let error = blob.read_range(0, 10).unwrap_err().to_string();
     assert!(error.contains("/blob/flaky: HTTP 500: <Error><Code>InternalError"), "{error}");
     assert_eq!(fake.inner().ranges.len(), 3);
+}
+
+#[test]
+fn progress_hears_every_block_once_with_a_growing_count() {
+    let fake = Fake::start();
+    let url = service(&fake).create("counted", "application/zip", None).unwrap();
+    let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let into = Arc::clone(&heard);
+    let options = UploadOptions { progress: Some(Progress(Arc::new(move |sent| into.lock().unwrap().push(sent)))), ..upload_options(3, 2) };
+    let mut upload = BlockUpload::new(&url, options).unwrap();
+    upload.write_all(&bytes(5_000)).unwrap();
+    let uploaded = upload.finish().unwrap();
+    let heard = heard.lock().unwrap().clone();
+    assert_eq!(heard.len() as u64, uploaded.blocks);
+    assert!(heard.windows(2).all(|pair| pair[0] < pair[1]), "{heard:?}");
+    assert_eq!(heard.last(), Some(&5_000));
+}
+
+#[test]
+fn the_head_gives_the_content_type_and_file_name_also_of_an_empty_blob() {
+    let fake = Fake::start();
+    fake.add_artifact("report.txt", b"hello".to_vec(), "text/plain");
+    fake.add_artifact("empty.txt", Vec::new(), "text/plain");
+    fake.add_artifact("bundle", b"PK".to_vec(), "application/zip");
+    let head = |name: &str| Blob::new(fake.url(name, 0), no_resign(), &blob_options()).head().unwrap().clone();
+    let report = head("report.txt");
+    assert_eq!(report.size, 5);
+    assert_eq!(report.content_type.as_deref(), Some("text/plain"));
+    assert_eq!(report.content_disposition.as_deref(), Some("attachment; filename=\"report.txt\"; filename*=UTF-8''report.txt"));
+    let empty = head("empty.txt");
+    assert_eq!((empty.size, empty.content_type.as_deref()), (0, Some("text/plain")));
+    let bundle = head("bundle");
+    assert_eq!((bundle.content_type.as_deref(), bundle.content_disposition), (Some("application/zip"), None));
+}
+
+fn rest(fake: &Fake, lines: &Arc<std::sync::Mutex<Vec<(Level, String)>>>) -> Rest {
+    let into = Arc::clone(lines);
+    Rest::new(RestConfig {
+        api_url: fake.api(),
+        token: "rest-token".into(),
+        user_agent: user_agent(None),
+        retry: RestRetry { retries: 2, unit: Duration::ZERO },
+        log: Arc::new(move |level, line| into.lock().unwrap().push((level, line.to_owned()))),
+    })
+}
+
+#[test]
+fn a_rest_listing_reads_every_page_up_to_the_most_asked() {
+    let fake = Fake::start();
+    for i in 0..205 {
+        fake.add_artifact(&format!("a{i}"), vec![1], "application/zip");
+    }
+    let lines = Arc::default();
+    let run = Run { owner: "o".into(), repo: "r".into(), run_id: Some(42) };
+    let all = rest(&fake, &lines).list(&run, 1000).unwrap();
+    assert_eq!(all.len(), 205);
+    assert_eq!(all[204], RestArtifact { name: "a204".into(), id: 205, size: 1, digest: all[204].digest.clone() });
+    assert!(all[0].digest.as_deref().unwrap().starts_with("sha256:"));
+    let calls = fake.inner().rest_calls.clone();
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[2].path, "/repos/o/r/actions/runs/42/artifacts");
+    assert_eq!((calls[2].query["per_page"].as_str(), calls[2].query["page"].as_str()), ("100", "3"));
+    let headers = &calls[0].headers;
+    assert_eq!(headers["authorization"], "token rest-token");
+    assert_eq!(headers["accept"], "application/vnd.github.v3+json");
+    assert_eq!(headers["x-github-api-version"], "2022-11-28");
+    assert!(headers["user-agent"].starts_with("@actions/artifact-"));
+    assert_eq!(
+        lines.lock().unwrap().clone(),
+        [
+            (Level::Info, "Fetching artifact list for workflow run 42 in repository o/r".to_owned()),
+            (Level::Debug, "GitHub client configured with: (retries: 2, retry-exempt-status-code: 400,401,403,404,422)".to_owned()),
+            (Level::Debug, "Fetching page 2 of artifact list".to_owned()),
+            (Level::Debug, "Fetching page 3 of artifact list".to_owned()),
+        ]
+    );
+
+    let lines = Arc::default();
+    let capped = rest(&fake, &lines).list(&run, 150).unwrap();
+    assert_eq!(capped.len(), 200, "whole pages up to the most asked");
+    assert_eq!(lines.lock().unwrap()[2], (Level::Warning, "Workflow run 42 has 205 artifacts, exceeding the limit of 150. Results will be incomplete as only the first 150 artifacts will be returned".to_owned()));
+}
+
+#[test]
+fn a_rest_download_url_is_the_redirect_location_not_followed() {
+    let fake = Fake::start();
+    let id = fake.add_artifact("logs", vec![1, 2, 3], "application/zip");
+    let lines = Arc::default();
+    let rest = rest(&fake, &lines);
+    let run = Run { owner: "o".into(), repo: "r".into(), run_id: None };
+    assert_eq!(rest.download_url(&run, id).unwrap(), fake.url("logs", 0));
+    let state = fake.inner();
+    assert_eq!(state.authorized_reads + state.ranges.len(), 0, "the blob is not read by the REST client");
+    drop(state);
+    let missing = rest.download_url(&run, 99).unwrap_err().to_string();
+    assert_eq!(missing, "Not Found - https://docs.github.com/rest");
+    let found = rest.by_name(&run, "logs").unwrap();
+    assert_eq!(found.len(), 1);
+    assert_eq!(fake.inner().rest_calls.last().unwrap().path, "/repos/o/r/actions/runs/NaN/artifacts");
+
+    fake.set(|s| s.rest_token = "other".into());
+    let refused = rest.list(&run, 1000).unwrap_err().to_string();
+    assert_eq!(refused, "Bad credentials - https://docs.github.com/rest");
+    assert_eq!(fake.inner().rest_calls.len(), 4, "a 401 is not tried again");
 }
