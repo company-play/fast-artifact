@@ -30,9 +30,9 @@ to nowhere so no network or disk write is in the times; one run per cell. The st
 reader unpacked every fast-artifact zip above to files identical to the source.
 
 - **Where the speed comes from.** On one thread fast-artifact is already 3.2 to 3.5 times faster
-  than stock (libdeflate against zlib); the other cores give the rest.
+  than stock (2.0 on the log), which is libdeflate against zlib; the other cores give the rest.
 - **Data that does not compress** is detected by sampling and stored as it is: 0.1 s against 14.9 s.
-- **Smaller still, if you want it.** Level 9 is 1.0 to 2.0% smaller than stock (14.5% on the log)
+- **Smaller still, if you want it.** Level 9 is 0.9 to 2.0% smaller than stock (14.5% on the log)
   and still 1.8 to 5.3 times faster.
 
 Levels, thread counts, chunk sizes and the raw rows are in
