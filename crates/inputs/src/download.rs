@@ -238,7 +238,7 @@ pub fn query(inputs: &DownloadInputs, log: &mut Vec<Log>) -> Result<Query, Error
 /// `listArtifacts({ latest: true })`: the newest artifact of each name, newest first, and the
 /// line the listing writes.
 pub fn latest(mut artifacts: Vec<Artifact>, log: &mut Vec<Log>) -> Vec<Artifact> {
-    artifacts.sort_by(|a, b| b.id.cmp(&a.id));
+    artifacts.sort_by_key(|artifact| std::cmp::Reverse(artifact.id));
     let mut seen = std::collections::HashSet::new();
     artifacts.retain(|artifact| seen.insert(artifact.name.clone()));
     log.push(Log::Info(format!("Found {} artifact(s)", artifacts.len())));
@@ -270,7 +270,7 @@ pub fn select(
                 return Err(Error::ArtifactNotFound(name.clone()));
             }
             if found.len() > 1 {
-                found.sort_by(|a, b| b.id.cmp(&a.id));
+                found.sort_by_key(|artifact| std::cmp::Reverse(artifact.id));
                 log.push(Log::Debug(format!(
                     "More than one artifact found for a single name, returning newest (id: {})",
                     found[0].id

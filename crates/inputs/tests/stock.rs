@@ -98,18 +98,28 @@ fn search_cases(ws: &str) -> Vec<(String, bool)> {
         "./dir/",
         "dir/sub/three.txt\nother/five.txt\n~/h.txt",
     ];
-    let mut cases: Vec<(String, bool)> = plain.iter().map(|path| ((*path).to_owned(), false)).collect();
+    let mut cases: Vec<(String, bool)> = plain
+        .iter()
+        .map(|path| ((*path).to_owned(), false))
+        .collect();
     cases.push((format!("{ws}/other"), false));
     cases.push((format!("{ws}/dir/one.txt\nother/five.txt"), false));
     cases.push((format!("{ws}/dir/sub\n{ws}/dir/sub/three.txt"), false));
-    for hidden in [".hdir", ".hidden.txt", "dir/sub", "*", "**/four.txt", "*\n!bad"] {
+    for hidden in [
+        ".hdir",
+        ".hidden.txt",
+        "dir/sub",
+        "*",
+        "**/four.txt",
+        "*\n!bad",
+    ] {
         cases.push((hidden.to_owned(), false));
         cases.push((hidden.to_owned(), true));
     }
     cases
 }
 
-const NAMES: [&str; 18] = [
+const NAMES: [&str; 20] = [
     "build-linux",
     "build-mac",
     "test-linux",
@@ -128,9 +138,11 @@ const NAMES: [&str; 18] = [
     "abd",
     "ab",
     "a",
+    ".x",
+    "[:x:]",
 ];
 
-const PATTERNS: [&str; 30] = [
+const PATTERNS: [&str; 36] = [
     "build-*",
     "*-linux",
     "*",
@@ -161,27 +173,53 @@ const PATTERNS: [&str; 30] = [
     "[^b]*",
     "a/",
     "{x,foo,a*b}",
+    "[.]*",
+    "[.]x",
+    "[x]",
+    "a[",
+    "[[:x:]]",
+    "{.x,y}",
 ];
 
 fn ensure_packages(dir: &Path) {
     if dir.join("node_modules/@actions/glob").exists() {
         return;
     }
-    let status = Command::new("npm").args(["ci", "--no-audit", "--no-fund"]).current_dir(dir).status().expect("npm to run");
+    let status = Command::new("npm")
+        .args(["ci", "--no-audit", "--no-fund"])
+        .current_dir(dir)
+        .status()
+        .expect("npm to run");
     assert!(status.success(), "npm ci in {} failed", dir.display());
 }
 
 fn rust_search(input: &str, hidden: bool, ws: &str, home: &str) -> Value {
-    let options = SearchOptions { include_hidden_files: hidden, cwd: ws.to_owned(), home: home.to_owned() };
+    let options = SearchOptions {
+        include_hidden_files: hidden,
+        cwd: ws.to_owned(),
+        home: home.to_owned(),
+    };
     let result = match search(input, &options) {
         Ok(result) => result,
         Err(error) => return json!({ "error": error.to_string() }),
     };
-    let info: Vec<&String> = result.log.iter().filter_map(|line| if let Log::Info(text) = line { Some(text) } else { None }).collect();
+    let info: Vec<&String> = result
+        .log
+        .iter()
+        .filter_map(|line| {
+            if let Log::Info(text) = line {
+                Some(text)
+            } else {
+                None
+            }
+        })
+        .collect();
     let zip = if result.files_to_upload.is_empty() {
         Value::Null
     } else {
-        match inputs::zip::validate_root_directory(&result.root_directory).and_then(|()| zip_entries(&result)) {
+        match inputs::zip::validate_root_directory(&result.root_directory)
+            .and_then(|()| zip_entries(&result))
+        {
             Ok(entries) => json!({
                 "entries": entries
                     .iter()
@@ -191,18 +229,39 @@ fn rust_search(input: &str, hidden: bool, ws: &str, home: &str) -> Value {
             Err(error) => json!({ "error": error.to_string() }),
         }
     };
-    let root = if result.root_directory.is_empty() { Value::Null } else { json!(result.root_directory) };
+    let root = if result.root_directory.is_empty() {
+        Value::Null
+    } else {
+        json!(result.root_directory)
+    };
     json!({ "files": result.files_to_upload, "root": root, "info": info, "zip": zip })
 }
 
 fn rust_pattern(pattern: &str) -> Value {
     let env = [("INPUT_PATTERN", pattern)];
     let inputs = DownloadInputs::read(&env[..], "/cwd").expect("download inputs");
-    let listed: Vec<Artifact> =
-        NAMES.iter().enumerate().map(|(id, name)| Artifact { name: (*name).to_owned(), id: id as i64, size: 0, digest: None }).collect();
-    let kept = select(&inputs, &Query::All, listed, &mut Vec::new()).expect("a pattern fast-artifact supports");
-    let kept: Vec<&str> = kept.iter().map(|planned| planned.artifact.name.as_str()).collect();
-    json!(NAMES.iter().map(|name| kept.contains(name)).collect::<Vec<_>>())
+    let listed: Vec<Artifact> = NAMES
+        .iter()
+        .enumerate()
+        .map(|(id, name)| Artifact {
+            name: (*name).to_owned(),
+            id: id as i64,
+            size: 0,
+            digest: None,
+        })
+        .collect();
+    let kept = select(&inputs, &Query::All, listed, &mut Vec::new())
+        .expect("a pattern fast-artifact supports");
+    let kept: Vec<&str> = kept
+        .iter()
+        .map(|planned| planned.artifact.name.as_str())
+        .collect();
+    json!(
+        NAMES
+            .iter()
+            .map(|name| kept.contains(name))
+            .collect::<Vec<_>>()
+    )
 }
 
 #[test]
@@ -218,12 +277,15 @@ fn search_zip_names_and_patterns_match_the_stock_packages() {
     fs::create_dir_all(&scratch).expect("a scratch directory");
     let scratch = fs::canonicalize(&scratch).expect("the scratch directory's real path");
     let (ws, home) = fixture(&scratch.join("tree"));
-    let (ws, home) = (ws.to_string_lossy().into_owned(), home.to_string_lossy().into_owned());
+    let (ws, home) = (
+        ws.to_string_lossy().into_owned(),
+        home.to_string_lossy().into_owned(),
+    );
     let searches = search_cases(&ws);
     let cases = json!({
         "searches": searches.iter().map(|(path, hidden)| json!({ "path": path, "hidden": hidden })).collect::<Vec<_>>(),
-        "names": NAMES,
-        "patterns": PATTERNS,
+        "names": &NAMES[..],
+        "patterns": &PATTERNS[..],
     });
     let (cases_file, out_file) = (scratch.join("cases.json"), scratch.join("out.json"));
     fs::write(&cases_file, cases.to_string()).expect("the cases file");
@@ -234,23 +296,41 @@ fn search_zip_names_and_patterns_match_the_stock_packages() {
         .env("HOME", &home)
         .output()
         .expect("node to run");
-    assert!(output.status.success(), "the stock script failed:\n{}", String::from_utf8_lossy(&output.stderr));
-    let stock_out: Value = serde_json::from_str(&fs::read_to_string(&out_file).expect("the stock output")).expect("JSON from the stock script");
+    assert!(
+        output.status.success(),
+        "the stock script failed:\n{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stock_out: Value =
+        serde_json::from_str(&fs::read_to_string(&out_file).expect("the stock output"))
+            .expect("JSON from the stock script");
 
     let mut differences = Vec::new();
     for (at, (path, hidden)) in searches.iter().enumerate() {
         let ours = rust_search(path, *hidden, &ws, &home);
         if ours != stock_out["searches"][at] {
-            differences.push(format!("path {path:?} hidden {hidden}:\n  stock {}\n  ours  {ours}", stock_out["searches"][at]));
+            differences.push(format!(
+                "path {path:?} hidden {hidden}:\n  stock {}\n  ours  {ours}",
+                stock_out["searches"][at]
+            ));
         }
     }
     for (at, pattern) in PATTERNS.iter().enumerate() {
         let ours = rust_pattern(pattern);
         if ours != stock_out["patterns"][at] {
-            differences.push(format!("pattern {pattern:?}:\n  stock {}\n  ours  {ours}", stock_out["patterns"][at]));
+            differences.push(format!(
+                "pattern {pattern:?}:\n  stock {}\n  ours  {ours}",
+                stock_out["patterns"][at]
+            ));
         }
     }
     fs::remove_dir_all(&scratch).expect("the scratch directory removed");
-    assert!(differences.is_empty(), "{} of {} cases differ from the stock code:\n{}", differences.len(), searches.len() + PATTERNS.len(), differences.join("\n"));
+    assert!(
+        differences.is_empty(),
+        "{} of {} cases differ from the stock code:\n{}",
+        differences.len(),
+        searches.len() + PATTERNS.len(),
+        differences.join("\n")
+    );
     assert!(searches.len() >= 25);
 }

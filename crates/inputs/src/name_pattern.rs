@@ -11,6 +11,23 @@ use crate::Error;
 use crate::minimatch::{MAX_PATTERN, slash_split};
 use crate::segment::{self, Class, Tok};
 
+/// The POSIX classes minimatch knows inside brackets.
+const POSIX_CLASSES: [&str; 14] = [
+    "[:alnum:]",
+    "[:alpha:]",
+    "[:ascii:]",
+    "[:blank:]",
+    "[:cntrl:]",
+    "[:digit:]",
+    "[:graph:]",
+    "[:lower:]",
+    "[:print:]",
+    "[:punct:]",
+    "[:space:]",
+    "[:upper:]",
+    "[:word:]",
+    "[:xdigit:]",
+];
 /// How many patterns braces may expand to, as in brace-expansion.
 const EXPANSION_MAX: usize = 100_000;
 
@@ -161,6 +178,8 @@ fn parse(part: &str, pattern: &str) -> Result<Part, Error> {
     let chars: Vec<char> = part.chars().collect();
     let mut toks = Vec::new();
     let mut escaping = false;
+    // After a `[` that never closes, minimatch reads the rest as inside brackets: no extglobs.
+    let mut open_bracket = false;
     let mut at = 0;
     while at < chars.len() {
         let c = chars[at];
@@ -179,15 +198,21 @@ fn parse(part: &str, pattern: &str) -> Result<Part, Error> {
             at += 1;
             continue;
         }
-        if matches!(c, '?' | '*' | '+' | '@' | '!') && chars.get(at + 1) == Some(&'(') {
+        if !open_bracket
+            && matches!(c, '?' | '*' | '+' | '@' | '!')
+            && chars.get(at + 1) == Some(&'(')
+        {
             return Err(unsupported("extglob groups", pattern));
         }
-        if c == '['
-            && let Some((tok, used)) = parse_class(&chars, at, pattern)?
-        {
-            toks.push(tok);
-            at += used;
-            continue;
+        if c == '[' {
+            match parse_class(&chars, at, pattern)? {
+                Some((tok, used)) => {
+                    toks.push(tok);
+                    at += used;
+                    continue;
+                }
+                None => open_bracket = true,
+            }
         }
         match c {
             '*' => toks.push(if chars.len() == 1 {
@@ -256,7 +281,12 @@ fn parse_class(chars: &[char], start: usize, pattern: &str) -> Result<Option<(To
             at += 1;
             continue;
         }
-        if c == '[' && !escaping && chars.get(at + 1) == Some(&':') {
+        if c == '['
+            && !escaping
+            && POSIX_CLASSES
+                .iter()
+                .any(|class| chars[at..].starts_with(&class.chars().collect::<Vec<_>>()))
+        {
             return Err(unsupported("POSIX character classes", pattern));
         }
         escaping = false;
@@ -286,6 +316,13 @@ fn parse_class(chars: &[char], start: usize, pattern: &str) -> Result<Option<(To
     let Some(end) = end else { return Ok(None) };
     if ranges.is_empty() {
         return Ok(Some((Tok::Never, chars.len() - start)));
+    }
+    // One character, not negated, is a plain literal: no magic, so no guard against a leading dot.
+    if let [(low, high)] = ranges[..]
+        && !negate
+        && low == high
+    {
+        return Ok(Some((Tok::Lit(low), end - start)));
     }
     Ok(Some((Tok::Class(Class { negate, ranges }), end - start)))
 }
