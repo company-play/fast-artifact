@@ -46,11 +46,7 @@ pub struct BlobOptions {
 
 impl Default for BlobOptions {
     fn default() -> Self {
-        Self {
-            connections: 32,
-            retry: Retry::default(),
-            user_agent: crate::user_agent(None),
-        }
+        Self { connections: 32, retry: Retry::default(), user_agent: crate::user_agent(None) }
     }
 }
 
@@ -76,9 +72,7 @@ pub struct Blob {
 impl std::fmt::Debug for Blob {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let url = self.url.read().map(|u| scrub(&u.1)).unwrap_or_default();
-        f.debug_struct("Blob")
-            .field("url", &url)
-            .finish_non_exhaustive()
+        f.debug_struct("Blob").field("url", &url).finish_non_exhaustive()
     }
 }
 
@@ -112,8 +106,7 @@ impl Blob {
             return Ok(Vec::new());
         }
         let range = Range { offset, len };
-        self.tried(|agent, url| self.race(agent, url, range))
-            .map_err(io::Error::other)
+        self.tried(|agent, url| self.race(agent, url, range)).map_err(io::Error::other)
     }
 
     /// `attempt` on the current URL, signing a new one on the first `403` and trying again on
@@ -122,11 +115,7 @@ impl Blob {
         let mut failed = 0;
         let mut resigned = false;
         loop {
-            let (signed, url) = self
-                .url
-                .read()
-                .map(|u| u.clone())
-                .unwrap_or_else(|e| e.into_inner().clone());
+            let (signed, url) = self.url.read().map(|u| u.clone()).unwrap_or_else(|e| e.into_inner().clone());
             let fresh;
             let agent = if failed == 0 {
                 &self.agent
@@ -156,20 +145,11 @@ impl Blob {
     /// Signs a new URL, unless another thread did since `signed`.
     fn resign(&self, signed: u64) -> Result<(), Error> {
         let _one = lock(&self.resigning);
-        if self
-            .url
-            .read()
-            .map(|u| u.0)
-            .unwrap_or_else(|e| e.into_inner().0)
-            != signed
-        {
+        if self.url.read().map(|u| u.0).unwrap_or_else(|e| e.into_inner().0) != signed {
             return Ok(());
         }
         let fresh = (self.resign)().map_err(|e| Error::Resign(Box::new(e)))?;
-        let mut url = self
-            .url
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut url = self.url.write().unwrap_or_else(std::sync::PoisonError::into_inner);
         *url = (signed + 1, fresh);
         Ok(())
     }
@@ -199,10 +179,7 @@ impl Blob {
                     return outcomes.remove(0);
                 }
             }
-            let due = (launched < RACERS)
-                .then(|| expected(&held, range.len))
-                .flatten()
-                .map(|e| last + e * HEDGE_AFTER);
+            let due = (launched < RACERS).then(|| expected(&held, range.len)).flatten().map(|e| last + e * HEDGE_AFTER);
             match due {
                 Some(due) if Instant::now() >= due => {
                     drop(held);
@@ -213,20 +190,9 @@ impl Blob {
                 }
                 Some(due) => {
                     let wait = due.saturating_duration_since(Instant::now());
-                    held = self
-                        .times
-                        .wake
-                        .wait_timeout(held, wait)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0;
+                    held = self.times.wake.wait_timeout(held, wait).unwrap_or_else(|e| e.into_inner()).0;
                 }
-                None => {
-                    held = self
-                        .times
-                        .wake
-                        .wait(held)
-                        .unwrap_or_else(|e| e.into_inner())
-                }
+                None => held = self.times.wake.wait(held).unwrap_or_else(|e| e.into_inner()),
             }
         }
     }
@@ -235,19 +201,13 @@ impl Blob {
     fn launch(&self, race: &Arc<Race>) {
         let times = Arc::clone(&self.times);
         let racer = Arc::clone(race);
-        let spawned = thread::Builder::new()
-            .name("blob-range".into())
-            .spawn(move || {
-                let start = Instant::now();
-                let outcome = fetch(&racer);
-                times.finished(&racer, outcome, start.elapsed());
-            });
+        let spawned = thread::Builder::new().name("blob-range".into()).spawn(move || {
+            let start = Instant::now();
+            let outcome = fetch(&racer);
+            times.finished(&racer, outcome, start.elapsed());
+        });
         if let Err(error) = spawned {
-            let failure = Miss::Again(Error::Read {
-                action: "starting a reader for",
-                url: scrub(&race.url),
-                source: error,
-            });
+            let failure = Miss::Again(Error::Read { action: "starting a reader for", url: scrub(&race.url), source: error });
             self.times.finished(race, Err(failure), Duration::ZERO);
         }
     }
@@ -314,10 +274,8 @@ fn expected(recent: &VecDeque<(Duration, usize)>, len: usize) -> Option<Duration
     if recent.len() < MIN_SAMPLES {
         return None;
     }
-    let mut needs: Vec<f64> = recent
-        .iter()
-        .map(|(took, bytes)| took.as_secs_f64() * (len as f64 / (*bytes).max(1) as f64).max(1.0))
-        .collect();
+    let mut needs: Vec<f64> =
+        recent.iter().map(|(took, bytes)| took.as_secs_f64() * (len as f64 / (*bytes).max(1) as f64).max(1.0)).collect();
     let middle = needs.len() / 2;
     let (_, median, _) = needs.select_nth_unstable_by(middle, f64::total_cmp);
     Some(Duration::from_secs_f64(*median))
@@ -331,12 +289,7 @@ fn again(status: u16) -> bool {
 /// The failure of an answer whose status is not the one wanted.
 fn refusal(action: &'static str, url: &str, response: Response<ureq::Body>) -> Miss {
     let status = response.status().as_u16();
-    let error = Error::Status {
-        action,
-        url: scrub(url),
-        status,
-        body: snippet(response),
-    };
+    let error = Error::Status { action, url: scrub(url), status, body: snippet(response) };
     match status {
         403 => Miss::Refused(error),
         status if again(status) => Miss::Again(error),
@@ -347,124 +300,66 @@ fn refusal(action: &'static str, url: &str, response: Response<ureq::Body>) -> M
 /// The failure of a request that got no answer.
 fn unanswered(action: &'static str, url: &str, source: ureq::Error) -> Miss {
     let again = transient(&source);
-    let error = Error::Transport {
-        action,
-        url: scrub(url),
-        source,
-    };
-    if again {
-        Miss::Again(error)
-    } else {
-        Miss::Fatal(error)
-    }
+    let error = Error::Transport { action, url: scrub(url), source };
+    if again { Miss::Again(error) } else { Miss::Fatal(error) }
 }
 
 /// The blob's size, from a one-byte range's `Content-Range`, or the whole body's
 /// `Content-Length` when the server sends it all; an empty blob refuses the range with `416`.
 fn probe(agent: &Agent, url: &str) -> Result<u64, Miss> {
     const ACTION: &str = "reading the size of";
-    let response = agent
-        .get(url)
-        .header("Range", "bytes=0-0")
-        .call()
-        .map_err(|e| unanswered(ACTION, url, e))?;
-    let header = |name: &str| {
-        response
-            .headers()
-            .get(name)
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-    };
+    let response = agent.get(url).header("Range", "bytes=0-0").call().map_err(|e| unanswered(ACTION, url, e))?;
+    let header = |name: &str| response.headers().get(name).and_then(|v| v.to_str().ok()).map(str::to_owned);
     let total = match response.status().as_u16() {
-        206 | 416 => {
-            header("content-range").and_then(|range| range.rsplit('/').next()?.trim().parse().ok())
-        }
+        206 | 416 => header("content-range").and_then(|range| range.rsplit('/').next()?.trim().parse().ok()),
         200 => header("content-length").and_then(|length| length.trim().parse().ok()),
         _ => return Err(refusal(ACTION, url, response)),
     };
     // The one byte, or the error's short body, is read so the connection is reused.
-    let _ = io::copy(
-        &mut response.into_body().into_reader().take(1 << 20),
-        &mut io::sink(),
-    );
-    total.ok_or_else(|| {
-        Miss::Fatal(Error::Answer {
-            action: ACTION,
-            url: scrub(url),
-            problem: "the answer states no size".into(),
-        })
-    })
+    let _ = io::copy(&mut response.into_body().into_reader().take(1 << 20), &mut io::sink());
+    total.ok_or_else(|| Miss::Fatal(Error::Answer { action: ACTION, url: scrub(url), problem: "the answer states no size".into() }))
 }
 
 /// One request of `race`; stops reading once the race is over.
 fn fetch(race: &Race) -> Result<Vec<u8>, Miss> {
     const ACTION: &str = "reading a range of";
     let (agent, url, range, over) = (&race.agent, race.url.as_str(), race.range, &race.over);
-    let wrong = |problem: String| Error::Answer {
-        action: ACTION,
-        url: scrub(url),
-        problem,
-    };
+    let wrong = |problem: String| Error::Answer { action: ACTION, url: scrub(url), problem };
     let last = range.offset + range.len as u64 - 1;
-    let response = agent
-        .get(url)
-        .header("Range", format!("bytes={}-{last}", range.offset))
-        .call()
-        .map_err(|e| unanswered(ACTION, url, e))?;
+    let response =
+        agent.get(url).header("Range", format!("bytes={}-{last}", range.offset)).call().map_err(|e| unanswered(ACTION, url, e))?;
     if response.status().as_u16() != 206 {
         return Err(refusal(ACTION, url, response));
     }
-    let stated = response
-        .headers()
-        .get("content-range")
-        .and_then(|v| v.to_str().ok())
-        .unwrap_or_default();
+    let stated = response.headers().get("content-range").and_then(|v| v.to_str().ok()).unwrap_or_default();
     let wanted = format!("bytes {}-{last}/", range.offset);
     if !stated.starts_with(&wanted) {
-        return Err(Miss::Fatal(wrong(format!(
-            "asked for {wanted}, got Content-Range '{stated}'"
-        ))));
+        return Err(Miss::Fatal(wrong(format!("asked for {wanted}, got Content-Range '{stated}'"))));
     }
     let mut reader = response.into_body().into_reader();
     let mut bytes = vec![0; range.len];
     let mut filled = 0;
     while filled < range.len {
         if over.load(Ordering::SeqCst) {
-            return Err(Miss::Fatal(wrong(
-                "the race was won by another request".into(),
-            )));
+            return Err(Miss::Fatal(wrong("the race was won by another request".into())));
         }
         let step = (filled + READ_STEP).min(range.len);
         match reader.read(&mut bytes[filled..step]) {
             Ok(0) => {
-                return Err(Miss::Again(wrong(format!(
-                    "the answer ended after {filled} of {} bytes",
-                    range.len
-                ))));
+                return Err(Miss::Again(wrong(format!("the answer ended after {filled} of {} bytes", range.len))));
             }
             Ok(read) => filled += read,
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
             Err(source) => {
-                return Err(Miss::Again(Error::Read {
-                    action: ACTION,
-                    url: scrub(url),
-                    source,
-                }));
+                return Err(Miss::Again(Error::Read { action: ACTION, url: scrub(url), source }));
             }
         }
     }
     // Reading to the end hands the connection back for reuse, and finds a body too long.
     match reader.read(&mut [0; 1]) {
         Ok(0) => Ok(bytes),
-        Ok(_) => Err(Miss::Again(wrong(format!(
-            "the answer is longer than {} bytes",
-            range.len
-        )))),
-        Err(source) => Err(Miss::Again(Error::Read {
-            action: ACTION,
-            url: scrub(url),
-            source,
-        })),
+        Ok(_) => Err(Miss::Again(wrong(format!("the answer is longer than {} bytes", range.len)))),
+        Err(source) => Err(Miss::Again(Error::Read { action: ACTION, url: scrub(url), source })),
     }
 }
 

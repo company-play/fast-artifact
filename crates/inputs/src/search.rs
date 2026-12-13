@@ -32,20 +32,9 @@ pub struct SearchOptions {
 
 impl SearchOptions {
     /// The process's working directory and `HOME`.
-    pub fn from_process(
-        env: &(impl Env + ?Sized),
-        include_hidden_files: bool,
-    ) -> Result<Self, Error> {
-        let cwd = std::env::current_dir().map_err(|source| Error::Fs {
-            op: "uv_cwd",
-            path: String::new(),
-            source,
-        })?;
-        Ok(Self {
-            include_hidden_files,
-            cwd: cwd.to_string_lossy().into_owned(),
-            home: env.var("HOME").unwrap_or_default(),
-        })
+    pub fn from_process(env: &(impl Env + ?Sized), include_hidden_files: bool) -> Result<Self, Error> {
+        let cwd = std::env::current_dir().map_err(|source| Error::Fs { op: "uv_cwd", path: String::new(), source })?;
+        Ok(Self { include_hidden_files, cwd: cwd.to_string_lossy().into_owned(), home: env.var("HOME").unwrap_or_default() })
     }
 }
 
@@ -63,10 +52,7 @@ pub struct SearchResult {
 
 /// Searches as the stock upload action does for its `path` input.
 pub fn search(path: &str, options: &SearchOptions) -> Result<SearchResult, Error> {
-    let roots = Roots {
-        cwd: &options.cwd,
-        home: &options.home,
-    };
+    let roots = Roots { cwd: &options.cwd, home: &options.home };
     let patterns = glob::patterns(path, roots)?;
     let search_paths = glob::search_paths(&patterns);
     let mut log = Vec::new();
@@ -74,20 +60,12 @@ pub fn search(path: &str, options: &SearchOptions) -> Result<SearchResult, Error
     let mut files = Vec::with_capacity(raw.len());
     let mut seen = HashSet::new();
     for found in raw {
-        let meta = fs::metadata(&found).map_err(|source| Error::Fs {
-            op: "stat",
-            path: found.clone(),
-            source,
-        })?;
+        let meta = fs::metadata(&found).map_err(|source| Error::Fs { op: "stat", path: found.clone(), source })?;
         if meta.is_dir() {
-            log.push(Log::Debug(format!(
-                "Removing {found} from rawSearchResults because it is a directory"
-            )));
+            log.push(Log::Debug(format!("Removing {found} from rawSearchResults because it is a directory")));
             continue;
         }
-        log.push(Log::Debug(format!(
-            "File:{found} was found using the provided searchPath"
-        )));
+        log.push(Log::Debug(format!("File:{found} was found using the provided searchPath")));
         if !seen.insert(found.to_lowercase()) {
             log.push(Log::Info(format!(
                 "Uploads are case insensitive: {found} was detected that it will be overwritten by another file with the same path"
@@ -96,25 +74,16 @@ pub fn search(path: &str, options: &SearchOptions) -> Result<SearchResult, Error
         files.push(found);
     }
     let root_directory = if search_paths.len() > 1 {
-        log.push(Log::Info(
-            "Multiple search paths detected. Calculating the least common ancestor of all paths"
-                .to_owned(),
-        ));
+        log.push(Log::Info("Multiple search paths detected. Calculating the least common ancestor of all paths".to_owned()));
         let root = least_common_ancestor(&search_paths, &mut log);
-        log.push(Log::Info(format!(
-            "The least common ancestor is {root}. This will be the root directory of the artifact"
-        )));
+        log.push(Log::Info(format!("The least common ancestor is {root}. This will be the root directory of the artifact")));
         root
     } else if files.len() == 1 && search_paths.first() == files.first() {
         js::dirname(&files[0])
     } else {
         search_paths.into_iter().next().unwrap_or_default()
     };
-    Ok(SearchResult {
-        files_to_upload: files,
-        root_directory,
-        log,
-    })
+    Ok(SearchResult { files_to_upload: files, root_directory, log })
 }
 
 /// `getMultiPathLCA`: the parts the paths share from the start, compared whole.
@@ -137,16 +106,8 @@ fn least_common_ancestor(paths: &[String], log: &mut Vec<Log>) -> String {
         }
         common.push(split[0][at].clone());
     }
-    let joined: Vec<&str> = common
-        .iter()
-        .map(String::as_str)
-        .filter(|part| !part.is_empty())
-        .collect();
-    if joined.is_empty() {
-        ".".to_owned()
-    } else {
-        js::normalize(&joined.join("/"))
-    }
+    let joined: Vec<&str> = common.iter().map(String::as_str).filter(|part| !part.is_empty()).collect();
+    if joined.is_empty() { ".".to_owned() } else { js::normalize(&joined.join("/")) }
 }
 
 #[cfg(test)]

@@ -35,11 +35,7 @@ pub(crate) fn normalize_separators(path: &str) -> String {
 /// `path` without its trailing `/`, unless it is `/`.
 pub(crate) fn safe_trim_trailing_separator(path: &str) -> String {
     let path = normalize_separators(path);
-    if path.len() > 1 && path.ends_with('/') {
-        path[..path.len() - 1].to_owned()
-    } else {
-        path
-    }
+    if path.len() > 1 && path.ends_with('/') { path[..path.len() - 1].to_owned() } else { path }
 }
 
 /// `path.dirname` after trimming a trailing `/`.
@@ -52,10 +48,7 @@ fn path_segments(path: &str) -> Vec<String> {
     let path = safe_trim_trailing_separator(path);
     match path.strip_prefix('/') {
         Some("") => vec!["/".to_owned()],
-        Some(rest) => std::iter::once("/")
-            .chain(rest.split('/'))
-            .map(str::to_owned)
-            .collect(),
+        Some(rest) => std::iter::once("/").chain(rest.split('/')).map(str::to_owned).collect(),
         None => path.split('/').map(str::to_owned).collect(),
     }
 }
@@ -84,14 +77,7 @@ fn glob_escape(text: &str) -> String {
             '?' => out.push_str("[?]"),
             '*' => out.push_str("[*]"),
             // A `[` is escaped only when a `]` follows it, after at least one character, in the same part.
-            '[' if chars[at + 1..]
-                .iter()
-                .take_while(|&&c| c != '/')
-                .skip(1)
-                .any(|&c| c == ']') =>
-            {
-                out.push_str("[[]")
-            }
+            '[' if chars[at + 1..].iter().take_while(|&&c| c != '/').skip(1).any(|&c| c == ']') => out.push_str("[[]"),
             c => out.push(c),
         }
     }
@@ -186,15 +172,7 @@ impl Pattern {
         let mut segments = self.segments.clone();
         segments.push("**".to_owned());
         let text = js::trim(&segments_to_string(&segments)).to_owned();
-        Self::build(
-            &if self.negate {
-                format!("!{text}")
-            } else {
-                text
-            },
-            true,
-            roots,
-        )
+        Self::build(&if self.negate { format!("!{text}") } else { text }, true, roots)
     }
 
     fn build(text: &str, implicit: bool, roots: Roots<'_>) -> Result<Self, Error> {
@@ -208,11 +186,7 @@ impl Pattern {
         let segments = path_segments(&pattern);
         let trailing_separator = normalize_separators(&pattern).ends_with('/');
         let pattern = safe_trim_trailing_separator(&pattern);
-        let search: Vec<String> = segments
-            .iter()
-            .map(|segment| literal(segment))
-            .take_while(|literal| !literal.is_empty())
-            .collect();
+        let search: Vec<String> = segments.iter().map(|segment| literal(segment)).take_while(|literal| !literal.is_empty()).collect();
         Ok(Self {
             negate,
             root: search.first().cloned().unwrap_or_default(),
@@ -255,15 +229,8 @@ fn fixup(pattern: &str, roots: Roots<'_>) -> Result<String, Error> {
     if pattern.is_empty() {
         return Err(Error::EmptyPattern);
     }
-    let literals = path_segments(pattern)
-        .iter()
-        .map(|segment| literal(segment))
-        .collect::<Vec<_>>();
-    if literals
-        .iter()
-        .enumerate()
-        .any(|(at, literal)| (literal == "." && at != 0) || literal == "..")
-    {
+    let literals = path_segments(pattern).iter().map(|segment| literal(segment)).collect::<Vec<_>>();
+    if literals.iter().enumerate().any(|(at, literal)| (literal == "." && at != 0) || literal == "..") {
         return Err(Error::RelativePattern(pattern.to_owned()));
     }
     let pattern = normalize_separators(pattern);
@@ -281,11 +248,7 @@ fn fixup(pattern: &str, roots: Roots<'_>) -> Result<String, Error> {
         pattern
     } else {
         let root = glob_escape(roots.cwd);
-        if root.ends_with('/') {
-            root + &pattern
-        } else {
-            format!("{root}/{pattern}")
-        }
+        if root.ends_with('/') { root + &pattern } else { format!("{root}/{pattern}") }
     };
     Ok(normalize_separators(&fixed))
 }
@@ -293,10 +256,7 @@ fn fixup(pattern: &str, roots: Roots<'_>) -> Result<String, Error> {
 /// The paths to walk: each non-excluding pattern's search path, less those under another.
 pub(crate) fn search_paths(patterns: &[Pattern]) -> Vec<String> {
     let including: Vec<&Pattern> = patterns.iter().filter(|pattern| !pattern.negate).collect();
-    let candidates: HashSet<&str> = including
-        .iter()
-        .map(|pattern| pattern.search_path.as_str())
-        .collect();
+    let candidates: HashSet<&str> = including.iter().map(|pattern| pattern.search_path.as_str()).collect();
     let mut included = HashSet::new();
     let mut out = Vec::new();
     for pattern in including {
@@ -339,12 +299,7 @@ fn fs_error(op: &'static str, path: &str) -> impl FnOnce(io::Error) -> Error {
 }
 
 /// Files and directories the patterns match, in walk order.
-pub(crate) fn walk(
-    user: &[Pattern],
-    exclude_hidden: bool,
-    roots: Roots<'_>,
-    log: &mut Vec<Log>,
-) -> Result<Vec<String>, Error> {
+pub(crate) fn walk(user: &[Pattern], exclude_hidden: bool, roots: Roots<'_>, log: &mut Vec<Log>) -> Result<Vec<String>, Error> {
     let mut patterns = Vec::with_capacity(user.len() * 2);
     for pattern in user {
         patterns.push(pattern.clone());
@@ -372,10 +327,7 @@ pub(crate) fn walk(
                 kind |= pattern.matches(&path);
             }
         }
-        let partial = kind != 0
-            || patterns
-                .iter()
-                .any(|pattern| !pattern.negate && pattern.partial_match(&path));
+        let partial = kind != 0 || patterns.iter().any(|pattern| !pattern.negate && pattern.partial_match(&path));
         if kind == 0 && !partial {
             continue;
         }
@@ -388,15 +340,10 @@ pub(crate) fn walk(
             Err(error) => return Err(fs_error("stat", &path)(error)),
         };
         if meta.is_dir() {
-            let real = fs::canonicalize(&path)
-                .map_err(fs_error("realpath", &path))?
-                .to_string_lossy()
-                .into_owned();
+            let real = fs::canonicalize(&path).map_err(fs_error("realpath", &path))?.to_string_lossy().into_owned();
             chain.truncate(level - 1);
             if chain.contains(&real) {
-                log.push(Log::Debug(format!(
-                    "Symlink cycle detected for path '{path}' and realpath '{real}'"
-                )));
+                log.push(Log::Debug(format!("Symlink cycle detected for path '{path}' and realpath '{real}'")));
                 continue;
             }
             chain.push(real);
@@ -416,19 +363,10 @@ pub(crate) fn walk(
             continue;
         }
         let mut names: Vec<_> = fs::read_dir(&path)
-            .and_then(|entries| {
-                entries
-                    .map(|entry| entry.map(|entry| entry.file_name()))
-                    .collect::<io::Result<Vec<_>>>()
-            })
+            .and_then(|entries| entries.map(|entry| entry.map(|entry| entry.file_name())).collect::<io::Result<Vec<_>>>())
             .map_err(fs_error("scandir", &path))?;
         names.sort_by(|a, b| a.as_bytes().cmp(b.as_bytes()));
-        stack.extend(
-            names
-                .iter()
-                .rev()
-                .map(|name| (js::join(&path, &name.to_string_lossy()), level + 1)),
-        );
+        stack.extend(names.iter().rev().map(|name| (js::join(&path, &name.to_string_lossy()), level + 1)));
     }
     Ok(found)
 }
@@ -437,10 +375,7 @@ pub(crate) fn walk(
 mod tests {
     use super::*;
 
-    const ROOTS: Roots<'static> = Roots {
-        cwd: "/w",
-        home: "/h",
-    };
+    const ROOTS: Roots<'static> = Roots { cwd: "/w", home: "/h" };
 
     fn pattern(line: &str) -> Pattern {
         Pattern::new(line, ROOTS).unwrap()
@@ -466,36 +401,18 @@ mod tests {
     #[test]
     fn relative_parts_and_empty_patterns_fail() {
         let error = Pattern::new("a/../b", ROOTS).unwrap_err().to_string();
-        assert_eq!(
-            error,
-            "Invalid pattern 'a/../b'. Relative pathing '.' and '..' is not allowed."
-        );
+        assert_eq!(error, "Invalid pattern 'a/../b'. Relative pathing '.' and '..' is not allowed.");
         assert!(Pattern::new("a/./b", ROOTS).is_err());
         assert!(Pattern::new("./a", ROOTS).is_ok());
-        assert_eq!(
-            Pattern::new("!", ROOTS).unwrap_err().to_string(),
-            "pattern cannot be empty"
-        );
-        let roots = Roots {
-            cwd: "/w",
-            home: "",
-        };
-        assert_eq!(
-            Pattern::new("~/a", roots).unwrap_err().to_string(),
-            "Unable to determine HOME directory"
-        );
+        assert_eq!(Pattern::new("!", ROOTS).unwrap_err().to_string(), "pattern cannot be empty");
+        let roots = Roots { cwd: "/w", home: "" };
+        assert_eq!(Pattern::new("~/a", roots).unwrap_err().to_string(), "Unable to determine HOME directory");
     }
 
     #[test]
     fn the_working_directory_is_escaped_in_patterns() {
-        assert_eq!(
-            glob_escape("/a*b/c?d/[x]/[y/z]"),
-            "/a[*]b/c[?]d/[[]x]/[y/z]"
-        );
-        let roots = Roots {
-            cwd: "/w/[v]*",
-            home: "/h",
-        };
+        assert_eq!(glob_escape("/a*b/c?d/[x]/[y/z]"), "/a[*]b/c[?]d/[[]x]/[y/z]");
+        let roots = Roots { cwd: "/w/[v]*", home: "/h" };
         let pattern = Pattern::new("f", roots).unwrap();
         assert_eq!(pattern.search_path, "/w/[v]*/f");
         assert_eq!(pattern.matches("/w/[v]*/f"), ALL);
@@ -504,13 +421,7 @@ mod tests {
 
     #[test]
     fn search_paths_drop_descendants_and_excludes() {
-        let patterns = [
-            pattern("a/*"),
-            pattern("a/b/c"),
-            pattern("!z"),
-            pattern("y"),
-            pattern("y"),
-        ];
+        let patterns = [pattern("a/*"), pattern("a/b/c"), pattern("!z"), pattern("y"), pattern("y")];
         assert_eq!(search_paths(&patterns), ["/w/a", "/w/y"]);
     }
 
@@ -519,9 +430,6 @@ mod tests {
         assert_eq!(pattern("d/").matches("/w/d"), DIRECTORY);
         assert_eq!(pattern("d/**").matches("/w/d"), ALL);
         assert_eq!(pattern("d").descendants(ROOTS).unwrap().matches("/w/d"), 0);
-        assert_eq!(
-            pattern("d").descendants(ROOTS).unwrap().matches("/w/d/x"),
-            ALL
-        );
+        assert_eq!(pattern("d").descendants(ROOTS).unwrap().matches("/w/d/x"), ALL);
     }
 }

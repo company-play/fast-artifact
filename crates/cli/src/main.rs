@@ -25,7 +25,9 @@ fn main() -> ExitCode {
         eprintln!("listing {} failed: {error}", root.display());
         return ExitCode::FAILURE;
     }
-    let out: Box<dyn Write> = if args[3] == "-" { Box::new(io::sink()) } else {
+    let out: Box<dyn Write> = if args[3] == "-" {
+        Box::new(io::sink())
+    } else {
         Box::new(BufWriter::with_capacity(1 << 20, File::create(&args[3]).expect("the output file")))
     };
     let started = Instant::now();
@@ -34,7 +36,13 @@ fn main() -> ExitCode {
             let secs = started.elapsed().as_secs_f64();
             println!(
                 "{{\"level\": {}, \"threads\": {}, \"chunk_kib\": {}, \"secs\": {secs:.3}, \"raw\": {}, \"zip\": {}, \"stored\": {}, \"entries\": {}, \"mb_s\": {:.1}}}",
-                options.level, options.threads, options.chunk >> 10, packed.raw, packed.bytes, packed.stored, packed.entries,
+                options.level,
+                options.threads,
+                options.chunk >> 10,
+                packed.raw,
+                packed.bytes,
+                packed.stored,
+                packed.entries,
                 packed.raw as f64 / 1_048_576.0 / secs
             );
             ExitCode::SUCCESS

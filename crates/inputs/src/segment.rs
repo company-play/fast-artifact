@@ -17,10 +17,7 @@ pub(crate) struct Class {
 
 impl Class {
     fn has(&self, unit: u16) -> bool {
-        self.ranges
-            .iter()
-            .any(|&(low, high)| (low..=high).contains(&unit))
-            != self.negate
+        self.ranges.iter().any(|&(low, high)| (low..=high).contains(&unit)) != self.negate
     }
 }
 
@@ -50,11 +47,7 @@ pub(crate) enum Tok {
 /// Pushes the UTF-16 units of `c` as literals.
 pub(crate) fn push_lit(toks: &mut Vec<Tok>, c: char) {
     let mut buffer = [0u16; 2];
-    toks.extend(
-        c.encode_utf16(&mut buffer)
-            .iter()
-            .map(|&unit| Tok::Lit(unit)),
-    );
+    toks.extend(c.encode_utf16(&mut buffer).iter().map(|&unit| Tok::Lit(unit)));
 }
 
 /// Whether `toks`, anchored at both ends, match all of `text`.
@@ -73,26 +66,15 @@ fn step(toks: &[Tok], text: &[u16], at_tok: usize, at: usize, dead: &mut [bool])
     let found = match toks.get(at_tok) {
         None => at == text.len(),
         Some(Tok::Lit(unit)) => next == Some(*unit) && step(toks, text, at_tok + 1, at + 1, dead),
-        Some(Tok::Any) => {
-            next.is_some_and(|unit| unit != u16::from(b'/'))
-                && step(toks, text, at_tok + 1, at + 1, dead)
-        }
-        Some(Tok::Class(class)) => {
-            next.is_some_and(|unit| class.has(unit)) && step(toks, text, at_tok + 1, at + 1, dead)
-        }
+        Some(Tok::Any) => next.is_some_and(|unit| unit != u16::from(b'/')) && step(toks, text, at_tok + 1, at + 1, dead),
+        Some(Tok::Class(class)) => next.is_some_and(|unit| class.has(unit)) && step(toks, text, at_tok + 1, at + 1, dead),
         Some(Tok::Star | Tok::StarNonEmpty) => {
             let least = usize::from(matches!(toks[at_tok], Tok::StarNonEmpty));
-            let run = text[at..]
-                .iter()
-                .take_while(|&&unit| unit != u16::from(b'/'))
-                .count();
+            let run = text[at..].iter().take_while(|&&unit| unit != u16::from(b'/')).count();
             (least..=run).any(|taken| step(toks, text, at_tok + 1, at + taken, dead))
         }
         Some(Tok::Never) => false,
-        Some(Tok::NonEmpty) => {
-            next.is_some_and(|unit| !js::is_line_end(unit))
-                && step(toks, text, at_tok + 1, at, dead)
-        }
+        Some(Tok::NonEmpty) => next.is_some_and(|unit| !js::is_line_end(unit)) && step(toks, text, at_tok + 1, at, dead),
         Some(Tok::NoDot) => next != Some(u16::from(b'.')) && step(toks, text, at_tok + 1, at, dead),
         Some(Tok::NoTraversal) => {
             let dots = [u16::from(b'.'), u16::from(b'.')];
@@ -124,10 +106,7 @@ mod tests {
         assert!(matches(&toks, "a.txt"));
         assert!(matches(&toks, "abc.txt"));
         assert!(!matches(&toks, "abc.txt2"));
-        let class = Tok::Class(Class {
-            negate: true,
-            ranges: vec![(u16::from(b'a'), u16::from(b'c'))],
-        });
+        let class = Tok::Class(Class { negate: true, ranges: vec![(u16::from(b'a'), u16::from(b'c'))] });
         assert!(matches(std::slice::from_ref(&class), "d"));
         assert!(!matches(std::slice::from_ref(&class), "b"));
     }

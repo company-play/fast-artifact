@@ -119,9 +119,7 @@ pub enum Error {
     #[error("File {0} does not exist")]
     FileMissing(String),
     /// A compression level zlib refuses; the stock action fails in its compressor with this text.
-    #[error(
-        "The value of \"options.level\" is out of range. It must be >= -1 and <= 9. Received {0}"
-    )]
+    #[error("The value of \"options.level\" is out of range. It must be >= -1 and <= 9. Received {0}")]
     LevelOutOfRange(i64),
     /// An expiry past what a date holds.
     #[error("retention-days {0} puts the expiry past the dates a timestamp holds")]
@@ -130,9 +128,7 @@ pub enum Error {
     #[error("context.repo requires a GITHUB_REPOSITORY environment variable like 'owner/repo'")]
     NoRepository,
     /// `digest-mismatch` is not one of its four values.
-    #[error(
-        "Invalid value for 'digest-mismatch': '{0}'. Valid options are: ignore, info, warn, error"
-    )]
+    #[error("Invalid value for 'digest-mismatch': '{0}'. Valid options are: ignore, info, warn, error")]
     DigestMismatchValue(String),
     /// Both `name` and `artifact-ids` are given.
     #[error("Inputs 'name' and 'artifact-ids' cannot be used together. Please specify only one.")]

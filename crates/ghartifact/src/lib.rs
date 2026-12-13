@@ -35,9 +35,7 @@ pub enum Failure {
         last: String,
     },
     /// The next wait would pass the total wait allowed.
-    #[error(
-        "Retry wait of {wait_ms} ms would exceed the maximum total retry wait of {max_ms} ms: {last}"
-    )]
+    #[error("Retry wait of {wait_ms} ms would exceed the maximum total retry wait of {max_ms} ms: {last}")]
     WaitExceeded {
         /// The wait the next attempt needed.
         wait_ms: u128,
