@@ -1,0 +1,11 @@
+[package]
+name = "fast-artifact"
+description = "Faster uploads and downloads of GitHub Actions artifacts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pack = { path = "../pack" }
+zipfmt = { path = "../zipfmt" }

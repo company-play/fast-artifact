@@ -1,0 +1,13 @@
+[package]
+name = "pack"
+description = "Files into one zip, compressed on every core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+pardeflate = { path = "../pardeflate" }
+zipfmt = { path = "../zipfmt" }
+crossbeam-channel.workspace = true
+thiserror.workspace = true

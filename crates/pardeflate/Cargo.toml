@@ -1,0 +1,14 @@
+[package]
+name = "pardeflate"
+description = "One DEFLATE stream compressed in independent chunks on many threads"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+libdeflate-chunk-sys = { path = "../libdeflate-chunk-sys" }
+thiserror.workspace = true
+
+[dev-dependencies]
+flate2 = "1"
