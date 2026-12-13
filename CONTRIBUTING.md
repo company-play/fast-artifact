@@ -30,7 +30,7 @@ and the binaries in `dist/`. `uses:` names those repositories; this one holds th
    `cargo run -p bench -- release <out> linux-x64=<binary> linux-arm64=<binary> darwin-arm64=<binary> darwin-x64=<binary>`.
 3. Commit each `<out>/<name>` as its repository's `main`, tag it `vX.Y.Z` and move `v1` to it.
 4. Tag this repository `vX.Y.Z` at the commit the binaries were built from, and publish its GitHub
-   release with the binaries and their SHA-256.
+   release with the binaries' SHA-256 (`shasum -a 256 dist/*` in either release repository).
 5. Start the `e2e` workflow once, which measures the release (`bench/README.md`), and commit the
    results it keeps.
 
