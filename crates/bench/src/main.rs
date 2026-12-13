@@ -17,9 +17,11 @@ const USAGE: &str = "usage:
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
   fast-artifact-bench compare <source dir> <downloaded dir>...";
 
-/// The repository the benchmark belongs to.
+/// The repository the benchmark belongs to, as a whole path: the stock upload refuses a `path`
+/// with `..` in it.
 fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    dir.canonicalize().unwrap_or_else(|error| panic!("the repository {} is not there: {error}", dir.display()))
 }
 
 /// The target directory: `CARGO_TARGET_DIR`, else the repository's `target`.
@@ -87,12 +89,17 @@ fn parse(args: &[String]) -> Result<Options, Error> {
     Ok(options)
 }
 
-fn inputs_of(options: &Options) -> Inputs {
-    Inputs {
-        work: options.work.clone().unwrap_or_else(|| target().join("bench")),
+/// The inputs' places, the work directory made and whole: the stock upload refuses a `path`
+/// with `.` or `..` in it.
+fn inputs_of(options: &Options) -> Result<Inputs, Error> {
+    let work = options.work.clone().unwrap_or_else(|| target().join("bench"));
+    std::fs::create_dir_all(&work).map_err(|source| Error::Io { what: "creating", path: work.clone(), source })?;
+    let work = work.canonicalize().map_err(|source| Error::Io { what: "finding", path: work.clone(), source })?;
+    Ok(Inputs {
+        work,
         cap: options.quick.then_some(QUICK),
         build_outputs: options.build_outputs.clone().unwrap_or_else(|| target().join("release")),
-    }
+    })
 }
 
 /// The inputs asked for, in run order.
@@ -118,7 +125,7 @@ fn fast_artifact(options: &Options) -> Result<PathBuf, Error> {
 }
 
 fn run(options: &Options) -> Result<(), Error> {
-    let inputs = inputs_of(options);
+    let inputs = inputs_of(options)?;
     let node = stock::node_version().ok_or_else(|| Error::Program("`node` is not installed; the actions need it".to_owned()))?;
     let stock = Stock::fetch(&stock::store())?;
     let binary = fast_artifact(options)?;
@@ -208,7 +215,7 @@ fn main() -> ExitCode {
             _ => Err(Error::Usage(USAGE.to_owned())),
         },
         Some("inputs") => parse(&args[1..]).and_then(|options| {
-            let inputs = inputs_of(&options);
+            let inputs = inputs_of(&options)?;
             for name in chosen(&options) {
                 match inputs.get(name)? {
                     Built::Ready(dir) => println!("{name} {}", dir.display()),
