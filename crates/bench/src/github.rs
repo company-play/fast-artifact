@@ -230,7 +230,7 @@ pub fn table(rows: &[Measured]) -> String {
         let mib = |bytes: u64| bytes as f64 / 1_048_576.0;
         let _ = writeln!(
             out,
-            "| {name}: {what}; {}, {} | {:.0} s | {:.0} s | {:.0} s | {:.0} s | {:.1} | {:.1} | {:.1}% |",
+            "| {name} ({what}); {}, {} | {:.0} s | {:.0} s | {:.0} s | {:.0} s | {:.1} | {:.1} | {:.1}% |",
             files(row.files),
             about(row.bytes),
             row.upload[0],
@@ -256,9 +256,10 @@ pub fn table(rows: &[Measured]) -> String {
 pub fn results(rows: &[Measured], options: &Options, machine: &Machine) -> String {
     let mut out = format!(
         "# Against GitHub, on `{}`\n\n\
-         One job of `.github/workflows/e2e.yml` on {} ({}, {} CPUs): fast-artifact built in the job, the stock actions\n\
-         at the releases the workflow names, defaults on both sides, one step at a time. Step times are GitHub's, to the\n\
-         second. Every download was compared with its source and gave it back byte for byte.\n\n\
+         One job of `.github/workflows/e2e.yml` on {} ({}, {} CPUs): fast-artifact built in the job,\n\
+         the stock actions at the releases the workflow names, defaults on both sides, one step at a time.\n\
+         Step times are GitHub's, to the second. Every download was compared with its source and gave it\n\
+         back byte for byte.\n\n\
          | Step | Seconds |\n|---|---:|\n",
         options.machine, options.runner, machine.os, machine.cpus,
     );
@@ -548,7 +549,7 @@ mod tests {
         let table = table(&rows());
         assert!(
             table.contains(
-                "| Docker image: docker save of node:24, one tar; 1 file, 1.1 GiB | 41 s | 7 s | 93 s | 9 s | 391.1 | 378.9 | 3.1% |"
+                "| Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 41 s | 7 s | 93 s | 9 s | 391.1 | 378.9 | 3.1% |"
             ),
             "{table}"
         );
