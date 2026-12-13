@@ -1,19 +1,17 @@
-//! `fast-artifact upload`, `fast-artifact download`, `fast-artifact pack` and
-//! `fast-artifact --version`.
+//! `fast-artifact upload`, `fast-artifact download` and `fast-artifact --version`.
 
 use std::process::ExitCode;
 use std::sync::Arc;
 
 use fast_artifact::context::system_now_ms;
-use fast_artifact::{Context, Lines, Tuning, download, pack_command, upload};
+use fast_artifact::{Context, Lines, Tuning, download, upload};
 use inputs::ProcessEnv;
 
-const USAGE: &str = "usage: fast-artifact upload | download | pack <dir> <out.zip|-> [level] [threads] [chunk KiB] | --version";
+const USAGE: &str = "usage: fast-artifact upload | download | --version";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
     let command: fn(&Context) = match args.get(1).map(String::as_str) {
-        Some("pack") => return pack_command::run(&args),
         Some("--version") => {
             println!("fast-artifact {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;

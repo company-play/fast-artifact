@@ -1,18 +1,15 @@
 //! A job against the fake: its environment, a run of a command with its lines caught, the
-//! outputs file, file trees to compare, zips to place, and the stock Node tools.
+//! outputs file, file trees to compare, zips to place, and the same job for the stock actions.
 
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use fake_github::Fake;
 use fast_artifact::{Context, Lines, Tuning};
 use ghartifact::{RestRetry, Retry, TwirpRetry};
@@ -39,8 +36,7 @@ pub fn scratch(name: &str) -> PathBuf {
 
 /// A runtime token whose scope names the fake's run and job.
 pub fn runtime_token() -> String {
-    let claims = format!(r#"{{"scp":"Actions.ExampleScope Actions.Results:{}:{}"}}"#, fake_github::RUN, fake_github::JOB);
-    format!("e30.{}.signature", URL_SAFE_NO_PAD.encode(claims))
+    stock::runtime_token(fake_github::RUN, fake_github::JOB)
 }
 
 /// What a command printed and whether it failed the step.
@@ -143,6 +139,14 @@ impl Job {
         outputs
     }
 
+    /// The same job for a stock action: its workspace, home and fake.
+    pub fn stock_job(&self) -> stock::Job {
+        let mut job = stock::Job::on(&self.fake, &self.dir.join("stock")).unwrap();
+        job.workspace.clone_from(&self.workspace);
+        job.home = self.dir.join("home");
+        job
+    }
+
     /// Lines of a path under the workspace.
     pub fn path(&self, relative: &str) -> String {
         self.workspace.join(relative).to_string_lossy().into_owned()
@@ -229,56 +233,4 @@ pub fn zip_of(files: &[(&str, &[u8])]) -> Vec<u8> {
 pub fn sha256_hex(data: &[u8]) -> String {
     use sha2::Digest as _;
     sha2::Sha256::digest(data).iter().map(|byte| format!("{byte:02x}")).collect()
-}
-
-fn repo() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
-}
-
-fn run_ok(command: &mut Command) -> Vec<u8> {
-    let out = command.output().unwrap();
-    assert!(out.status.success(), "{command:?} failed: {}", String::from_utf8_lossy(&out.stderr));
-    out.stdout
-}
-
-/// `node_modules` with `archiver` 7 and `unzip-stream` 0.3.4, or `None` without Node.
-pub fn node_modules() -> Option<&'static Path> {
-    static MODULES: OnceLock<Option<PathBuf>> = OnceLock::new();
-    MODULES
-        .get_or_init(|| {
-            if Command::new("node").arg("--version").output().is_err() {
-                eprintln!("SKIPPED: `node` is not installed, so the stock action's writer and reader are not run");
-                return None;
-            }
-            let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("stock-npm");
-            if !dir.join("node_modules/unzip-stream/package.json").exists() || !dir.join("node_modules/archiver").exists() {
-                fs::create_dir_all(&dir).unwrap();
-                run_ok(Command::new("npm").current_dir(&dir).args([
-                    "install",
-                    "--silent",
-                    "--no-audit",
-                    "--no-fund",
-                    "archiver@7",
-                    "unzip-stream@0.3.4",
-                ]));
-            }
-            Some(dir.join("node_modules"))
-        })
-        .as_deref()
-}
-
-/// The stock upload action's zip of `dir`, by `bench/stock-zip.js`.
-pub fn stock_zip(modules: &Path, dir: &Path) -> Vec<u8> {
-    let zip = scratch("stock-zip").join("stock.zip");
-    run_ok(Command::new("node").env("NODE_PATH", modules).arg(repo().join("bench/stock-zip.js")).arg(dir).arg(&zip).arg("6"));
-    fs::read(zip).unwrap()
-}
-
-/// The stock download's unpacking of `zip` bytes, by `bench/stock-unzip.js`.
-pub fn stock_unzip(modules: &Path, zip: &[u8]) -> PathBuf {
-    let file = scratch("stock-unzip").join("in.zip");
-    fs::write(&file, zip).unwrap();
-    let dest = scratch("stock-unzipped");
-    run_ok(Command::new("node").env("NODE_PATH", modules).arg(repo().join("bench/stock-unzip.js")).arg(&file).arg(&dest));
-    dest
 }

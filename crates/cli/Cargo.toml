@@ -24,6 +24,5 @@ thiserror.workspace = true
 
 [dev-dependencies]
 fake-github = { path = "../fake-github" }
-base64.workspace = true
-serde_json.workspace = true
+stock = { path = "../stock" }
 sha2.workspace = true

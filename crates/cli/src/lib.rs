@@ -2,7 +2,6 @@
 //!
 //! - [`upload`]: `actions/upload-artifact` v7, from the step's environment.
 //! - [`download`]: `actions/download-artifact` v8, from the step's environment.
-//! - [`pack_command`]: the packer alone, for `bench/bench.sh`.
 //!
 //! Both actions get what they need passed in as a [`Context`]: the environment, the working
 //! directory, where lines go, a clock and how hard to retry, so tests drive them without the
@@ -10,7 +9,6 @@
 
 pub mod context;
 pub mod download;
-pub mod pack_command;
 pub mod upload;
 
 pub use context::{Context, Lines, Tuning};
