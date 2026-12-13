@@ -143,8 +143,8 @@ downloads the artifact it uploaded.
 | Docker image (docker save of node:24, one tar); 1 file, 1.1 GiB | 35.01 s | 5.08 s | 65.99 s | 8.92 s | 391.1 | 378.9 | 3.1% |
 | Rust build (target/release of bat 0.27.0); 2,447 files, 501 MiB | 17.37 s | 4.07 s | 31.80 s | 5.48 s | 181.9 | 176.3 | 3.1% |
 
-The two sides read each other's artifacts: the stock download of a fast-artifact artifact took
-20.23, 121.68 and 51.54 s, and fast-artifact's download of a stock artifact 6.05, 9.48 and 5.88 s.
+Each side also downloaded the other's artifacts, and every download gave its source back byte
+for byte. The results file lists every step's time, those downloads included.
 
 <!-- github:end -->
 

@@ -200,14 +200,6 @@ fn files(n: u64) -> String {
 }
 
 /// `values` as `1, 2 and 3`.
-fn listed(values: impl IntoIterator<Item = f64>) -> String {
-    let values: Vec<String> = values.into_iter().map(|value| format!("{value:.2}")).collect();
-    match values.split_last() {
-        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
-        _ => values.concat(),
-    }
-}
-
 /// The table of `bench/README.md` and the sentence under it.
 pub fn table(rows: &[Measured]) -> String {
     let mut out = String::from(
@@ -231,12 +223,9 @@ pub fn table(rows: &[Measured]) -> String {
             report::smaller(row.size[0], row.size[1]),
         );
     }
-    let _ = write!(
-        out,
-        "\nThe two sides read each other's artifacts: the stock download of a fast-artifact artifact took\n\
-         {} s, and fast-artifact's download of a stock artifact {} s.\n",
-        listed(rows.iter().map(|row| row.cross[0])),
-        listed(rows.iter().map(|row| row.cross[1])),
+    out.push_str(
+        "\nEach side also downloaded the other's artifacts, and every download gave its source back byte\n\
+         for byte. The results file lists every step's time, those downloads included.\n",
     );
     out
 }
@@ -539,7 +528,7 @@ mod tests {
     }
 
     #[test]
-    fn the_table_has_a_row_an_input_and_the_cross_reads_under_it() {
+    fn the_table_has_a_row_an_input_and_says_each_side_read_the_other() {
         let table = table(&rows());
         assert!(
             table.contains(
@@ -548,7 +537,8 @@ mod tests {
             "{table}"
         );
         assert!(table.contains("; 2,447 files, 501 MiB | 22.00 s | 5.00 s | 40.00 s | 5.00 s | 181.9 | 176.3 | 3.1% |"), "{table}");
-        assert!(table.contains("took\n63.00 and 30.00 s, and fast-artifact's download of a stock artifact 11.00 and 8.00 s."), "{table}");
+        assert!(table.contains("\nEach side also downloaded the other's artifacts, and every download gave its source back"), "{table}");
+        assert!(!table.contains("63.00") && !table.contains("11.00"), "{table}");
     }
 
     #[test]
