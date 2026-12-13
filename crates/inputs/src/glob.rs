@@ -21,7 +21,7 @@ const DIRECTORY: u8 = 1;
 const FILE: u8 = 2;
 const ALL: u8 = DIRECTORY | FILE;
 
-/// `p` with runs of `/` made one.
+/// `path` with runs of `/` made one.
 pub(crate) fn normalize_separators(path: &str) -> String {
     let mut out = String::with_capacity(path.len());
     for c in path.chars() {
@@ -32,7 +32,7 @@ pub(crate) fn normalize_separators(path: &str) -> String {
     out
 }
 
-/// `p` without its trailing `/`, unless it is `/`.
+/// `path` without its trailing `/`, unless it is `/`.
 pub(crate) fn safe_trim_trailing_separator(path: &str) -> String {
     let path = normalize_separators(path);
     if path.len() > 1 && path.ends_with('/') {
@@ -60,13 +60,15 @@ fn path_segments(path: &str) -> Vec<String> {
     }
 }
 
-/// Parts joined back, `/` after the root not doubled.
+/// Parts joined with `/`, none added after a root that ends in one.
 fn segments_to_string(segments: &[String]) -> String {
     let mut out = segments.first().cloned().unwrap_or_default();
+    let mut skip = out.ends_with('/');
     for segment in segments.iter().skip(1) {
-        if !out.ends_with('/') {
+        if !skip {
             out.push('/');
         }
+        skip = false;
         out.push_str(segment);
     }
     out
@@ -158,11 +160,17 @@ pub(crate) struct Roots<'a> {
 /// One pattern line.
 #[derive(Clone, Debug)]
 pub(crate) struct Pattern {
+    /// Starts with an odd number of `!`: matches are taken out.
     pub negate: bool,
+    /// The absolute pattern's parts, `/` first.
     pub segments: Vec<String>,
+    /// Ends in `/`: matches only directories.
     pub trailing_separator: bool,
+    /// The literal directories before the first wildcard part, where the walk starts.
     pub search_path: String,
+    /// The first literal part, `/`.
     root: String,
+    /// Added for a directory's descendants rather than written by the user.
     implicit: bool,
     minimatch: Minimatch,
 }
