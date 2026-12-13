@@ -13,27 +13,11 @@ pub const START: &str = "<!-- bench:start -->";
 /// The line after the README's benchmark block.
 pub const END: &str = "<!-- bench:end -->";
 
-/// MiB with a thousands separator: one decimal from 100 up, two below.
-fn mib(bytes: u64) -> String {
-    let value = bytes as f64 / 1_048_576.0;
-    let text = if value >= 100.0 { format!("{value:.1}") } else { format!("{value:.2}") };
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    let mut grouped = String::new();
-    for (at, digit) in whole.chars().enumerate() {
-        if at > 0 && (whole.len() - at) % 3 == 0 {
-            grouped.push(',');
-        }
-        grouped.push(digit);
-    }
-    format!("{grouped}.{fraction}")
-}
-
-/// A count with a thousands separator.
-fn count(n: u64) -> String {
-    let text = n.to_string();
+/// `digits` with a comma between each group of three from the right.
+fn grouped(digits: &str) -> String {
     let mut out = String::new();
-    for (at, digit) in text.chars().enumerate() {
-        if at > 0 && (text.len() - at) % 3 == 0 {
+    for (at, digit) in digits.chars().enumerate() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
             out.push(',');
         }
         out.push(digit);
@@ -41,10 +25,23 @@ fn count(n: u64) -> String {
     out
 }
 
+/// MiB with a thousands separator: one decimal from 100 up, two below.
+fn mib(bytes: u64) -> String {
+    let value = bytes as f64 / 1_048_576.0;
+    let text = if value >= 100.0 { format!("{value:.1}") } else { format!("{value:.2}") };
+    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
+    format!("{}.{fraction}", grouped(whole))
+}
+
+/// A count with a thousands separator.
+fn count(n: u64) -> String {
+    grouped(&n.to_string())
+}
+
 /// A round size in words: `4 KiB`, `64 MiB`, `1 GiB`, else MiB.
 fn size_words(bytes: u64) -> String {
     for (unit, shift) in [("GiB", 30), ("MiB", 20), ("KiB", 10)] {
-        if bytes >= 1 << shift && bytes % (1 << shift) == 0 {
+        if bytes >= 1 << shift && bytes.is_multiple_of(1 << shift) {
             return format!("{} {unit}", bytes >> shift);
         }
     }
@@ -216,11 +213,21 @@ fn memory_table(rows: &[Row]) -> String {
     out
 }
 
-/// The packing tables: default setting against the stock upload, then levels, threads and chunks.
-fn packing_tables(rows: &[Row]) -> String {
+/// A packing setting.
+fn at(level: u8, threads: usize, chunk_kib: usize) -> Packing {
+    Packing { level, threads, chunk_kib }
+}
+
+/// The most threads packing rows used, and the inputs packed at the default setting on them.
+fn packed(rows: &[Row]) -> (usize, Vec<String>) {
     let all = rows.iter().filter_map(|row| row.packing).map(|p| p.threads).max().unwrap_or(1);
-    let at = |level, threads, chunk_kib| Packing { level, threads, chunk_kib };
-    let packed: Vec<String> = inputs_of(rows).into_iter().filter(|input| find_packing(rows, input, at(7, all, 4096)).is_some()).collect();
+    let packed = inputs_of(rows).into_iter().filter(|input| find_packing(rows, input, at(7, all, 4096)).is_some()).collect();
+    (all, packed)
+}
+
+/// The packer at the default setting against the stock upload.
+fn packing_default(rows: &[Row]) -> String {
+    let (all, packed) = packed(rows);
     let mut out = String::new();
     let _ = writeln!(
         out,
@@ -248,10 +255,17 @@ fn packing_tables(rows: &[Row]) -> String {
             smaller(stock_size, our_size)
         );
     }
+    out
+}
+
+/// The packer's levels, threads and chunk sizes.
+fn packing_details(rows: &[Row]) -> String {
+    let (all, packed) = packed(rows);
+    let mut out = String::new();
     let levels = [6u8, 7, 8, 9, 10, 12];
     let _ = writeln!(
         out,
-        "\n### Levels\n\nOn {all} threads: how many times faster than the stock upload, and how much smaller.\n\n\
+        "### Levels\n\nOn {all} threads: how many times faster than the stock upload, and how much smaller.\n\n\
          | Input | {} |\n|---|{}",
         levels.iter().map(|level| format!("Level {level}")).collect::<Vec<_>>().join(" | "),
         "---|".repeat(levels.len())
@@ -353,7 +367,7 @@ pub fn headline(rows: &[Row], report_link: &str) -> Result<String, Error> {
             download_table(rows)
         );
     } else {
-        let _ = writeln!(out, "{}", packing_tables(rows).split("\n### Levels").next().unwrap_or_default());
+        let _ = writeln!(out, "{}", packing_default(rows));
     }
     let _ = writeln!(out, "{}\n\n{}", measured_on(setup), notes(rows, report_link).trim_end());
     Ok(out)
@@ -382,7 +396,7 @@ pub fn report(rows: &[Row], json_name: &str) -> Result<String, Error> {
         );
     }
     if rows.iter().any(|row| row.arm == Arm::PackFast) {
-        let _ = writeln!(out, "## Packing\n\n{}", packing_tables(rows).replace("### ", "### "));
+        let _ = writeln!(out, "## Packing\n\n{}\n{}", packing_default(rows), packing_details(rows));
     }
     Ok(out.trim_end().to_owned() + "\n")
 }

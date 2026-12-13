@@ -10,6 +10,8 @@ the stock actions, `gh run download`, the browser download and any unzip read.
 
 ## Benchmarks
 
+<!-- bench:start -->
+
 Making the artifact zip, default setting against default setting: the stock action's own zip code
 (`archiver`, zlib level 6, one thread) against fast-artifact (level 7, all cores).
 
@@ -42,6 +44,12 @@ Not measured here yet: whole uploads and downloads against GitHub. For download,
 fetches on one connection; from a 4-CPU runner one connection to GitHub's artifact store gave
 14 to 19 MB/s and 32 parallel ranges gave 200 to 300 MB/s, which is what fast-artifact's download
 is built on.
+
+<!-- bench:end -->
+
+The block above is generated from a results file by `fast-artifact-bench`, the benchmark in
+`crates/bench`, which runs the stock actions themselves against fast-artifact. How it measures and
+how to run it: [`bench/README.md`](bench/README.md).
 
 ## Usage
 
@@ -78,8 +86,9 @@ by either.
 
 fast-artifact aims to behave exactly as the stock actions do: the same inputs and defaults, the
 same files chosen for the same `path` patterns, the same names inside the zip, the same outputs and
-log lines. The file search is tested against the stock `@actions/glob` on the same inputs, and the
-unpacker against the stock reader on the same zips. [`docs/compatibility.md`](docs/compatibility.md)
+log lines. The file search, the zip names and the download `pattern` are tested against the stock
+actions themselves, run by Node against a local stand-in for GitHub, and the unpacker against the
+stock download on the same zips. [`docs/compatibility.md`](docs/compatibility.md)
 lists every input per stock major, the stock oddities that are kept, and the few deliberate
 differences. The ones worth knowing:
 
@@ -102,8 +111,10 @@ differences. The ones worth knowing:
 | `crates/zipfmt` | The zip records, written and read, zip64 included |
 | `crates/pardeflate` | Chunk compression, inflate and CRC-32 over the bundled libdeflate |
 | `crates/libdeflate-chunk-sys` | The bundled libdeflate with the chunk addition |
-| `crates/fake-github` | A local stand-in for the artifact service, for tests |
-| `bench/` | The benchmark and its results |
+| `crates/fake-github` | A local stand-in for the artifact service, for tests and the benchmark |
+| `crates/stock` | The stock actions at pinned releases, fetched and run by Node against the stand-in |
+| `crates/bench` | The benchmark, `fast-artifact-bench` |
+| `bench/` | How the benchmark runs, and its results |
 | `third_party/` | libdeflate and the patch applied to it |
 
 ## Building
@@ -111,9 +122,11 @@ differences. The ones worth knowing:
 ```
 cargo build --release
 cargo test
+cargo run --release -p bench -- --quick --only log,random
 ```
 
-A C compiler is needed for the bundled libdeflate.
+A C compiler is needed for the bundled libdeflate. The tests that run the stock actions need
+Node and fetch the actions from GitHub once; without either they say so and are skipped.
 
 ## Contributing
 

@@ -15,7 +15,7 @@ const USAGE: &str = "usage:
       [--results <dir>] [--machine <name>] [--fast-artifact <binary>] [--build-outputs <dir>]
   fast-artifact-bench --readme <results.json> [--readme-file <README.md>]
   fast-artifact-bench inputs [--quick] [--only <input,...>] [--work <dir>] [--build-outputs <dir>]
-  fast-artifact-bench compare <source dir> <downloaded dir>";
+  fast-artifact-bench compare <source dir> <downloaded dir>...";
 
 /// The repository the benchmark belongs to.
 fn repo() -> PathBuf {
@@ -187,13 +187,15 @@ fn readme(options: &Options, results_file: &Path) -> Result<(), Error> {
     Ok(())
 }
 
-/// `compare`: checks a downloaded directory against its source as the stock actions restore it.
-fn compare(source: &Path, dest: &Path) -> Result<(), Error> {
+/// `compare`: checks downloaded directories against their source as the stock actions restore it.
+fn compare(source: &Path, dests: &[String]) -> Result<(), Error> {
     let want = tree::expected(source)?;
-    if let Some(mismatch) = tree::compare(&want, dest)? {
-        return Err(Error::Mismatch { arm: "the download".to_owned(), input: source.display().to_string(), mismatch });
+    for dest in dests {
+        if let Some(mismatch) = tree::compare(&want, Path::new(dest))? {
+            return Err(Error::Mismatch { arm: dest.clone(), input: source.display().to_string(), mismatch });
+        }
+        println!("same as {}: {dest}, {} files", source.display(), want.len());
     }
-    println!("same: {} files", want.len());
     Ok(())
 }
 
@@ -202,7 +204,7 @@ fn main() -> ExitCode {
     let done = match args.first().map(String::as_str) {
         Some("measure") => return measure::main(&args[1..]),
         Some("compare") => match &args[1..] {
-            [source, dest] => compare(Path::new(source), Path::new(dest)),
+            [source, dests @ ..] if !dests.is_empty() => compare(Path::new(source), dests),
             _ => Err(Error::Usage(USAGE.to_owned())),
         },
         Some("inputs") => parse(&args[1..]).and_then(|options| {

@@ -72,7 +72,8 @@ fn a_download_equals_its_source_with_links_followed_and_empty_directories_left_o
 
 #[test]
 fn the_first_difference_is_named() {
-    let cases: [(&str, fn(&Path)); 5] = [
+    type Change = fn(&Path);
+    let cases: [(&str, Change); 5] = [
         ("byte", |dest| {
             let mut data = vec![5u8; 2 << 20];
             data[1_500_000] = 6;

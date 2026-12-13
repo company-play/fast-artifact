@@ -4,7 +4,8 @@ fast-artifact's two actions, `actions/upload` and `actions/download`, take the i
 the outputs of `actions/upload-artifact` and `actions/download-artifact`, choose the same
 files, name them the same in the zip and pick the same artifacts. The rules live in
 `crates/inputs`; `crates/inputs/tests/stock.rs` checks the search, the zip names and the
-download `pattern` against the stock packages themselves, run by Node.
+download `pattern` against the stock actions themselves: the pinned releases below, run by Node
+against `crates/fake-github`.
 
 The reference is the newest release of each: `actions/upload-artifact` v7.0.2 and
 `actions/download-artifact` v8.0.2. Only Linux and macOS runners are covered.
@@ -122,6 +123,8 @@ Download:
 
 ## What fast-artifact does differently
 
+- The zip's entries are in the search's order. The stock zip's are in the order its file reads
+  finish, which changes from run to run.
 - The zip is fast-artifact's own: the same entries and names, compressed with libdeflate in
   parallel chunks, so its bytes, size and `artifact-digest` differ from the stock action's for
   the same files. A `compression-level` of 0 stores; any other level `L` runs libdeflate's
