@@ -1,4 +1,4 @@
-//! An in-process fake of GitHub's artifact side, on a local port, for tests.
+//! An in-process fake of GitHub's artifact side, on a local port, for tests and the benchmark.
 //!
 //! It answers the artifact service's Twirp JSON methods, Azure block blob uploads (blocks, then
 //! the block list, refusing unknown block ids), ranged and whole reads of blobs, and the two REST

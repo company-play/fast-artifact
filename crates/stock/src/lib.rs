@@ -230,7 +230,8 @@ pub fn ready() -> Option<&'static Stock> {
             match Stock::fetch(&store()) {
                 Ok(stock) => Some(stock),
                 Err(error) if error.offline() => {
-                    eprintln!("SKIPPED: the stock actions could not be fetched from GitHub: {error}: {:?}", error);
+                    let cause = std::error::Error::source(&error).map(ToString::to_string).unwrap_or_default();
+                    eprintln!("SKIPPED: the stock actions could not be fetched from GitHub: {error}: {cause}");
                     None
                 }
                 Err(error) => panic!("fetching the stock actions failed: {error:?}"),

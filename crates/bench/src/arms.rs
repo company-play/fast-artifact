@@ -197,7 +197,7 @@ fn remove(dir: &Path) -> Result<(), Error> {
 /// Says a row on standard error as it is taken.
 fn say(row: &Row) {
     let packing =
-        row.packing.map(|p| format!(" (level {}, {} threads, {} KiB chunks)", p.level, p.threads, p.chunk_kib)).unwrap_or_default();
+        row.packing.map(|p| format!(" (level {}, threads {}, {} KiB chunks)", p.level, p.threads, p.chunk_kib)).unwrap_or_default();
     let size = row.artifact_bytes.map(|bytes| format!(", {:.2} MiB", bytes as f64 / 1_048_576.0)).unwrap_or_default();
     eprintln!("{}: {}{packing}: {:.2} s{size}", row.input, row.arm.title(), row.seconds);
 }
