@@ -63,11 +63,7 @@ pub struct DownloadInputs {
 impl DownloadInputs {
     /// Reads the inputs from the process environment, from the working directory.
     pub fn from_env() -> Result<Self, Error> {
-        let cwd = std::env::current_dir().map_err(|source| Error::Fs {
-            op: "uv_cwd",
-            path: String::new(),
-            source,
-        })?;
+        let cwd = std::env::current_dir().map_err(|source| Error::Fs { op: "uv_cwd", path: String::new(), source })?;
         Self::read(&ProcessEnv, &cwd.to_string_lossy())
     }
 
@@ -76,45 +72,26 @@ impl DownloadInputs {
         let name = workflow::get_input(env, "name", "", false)?;
         let path = workflow::get_input(env, "path", "", false)?;
         let token = workflow::get_input(env, "github-token", "", false)?;
-        let repository = workflow::get_input(
-            env,
-            "repository",
-            &env.var("GITHUB_REPOSITORY").unwrap_or_default(),
-            false,
-        )?;
-        let run_id = js::parse_int(
-            &workflow::get_input(
-                env,
-                "run-id",
-                &env.var("GITHUB_RUN_ID").unwrap_or_default(),
-                false,
-            )?,
-            None,
-        );
+        let repository = workflow::get_input(env, "repository", &env.var("GITHUB_REPOSITORY").unwrap_or_default(), false)?;
+        let run_id = js::parse_int(&workflow::get_input(env, "run-id", &env.var("GITHUB_RUN_ID").unwrap_or_default(), false)?, None);
         let pattern = workflow::get_input(env, "pattern", "", false)?;
         let merge_multiple = workflow::get_boolean_input(env, "merge-multiple", "false")?;
         let artifact_ids = workflow::get_input(env, "artifact-ids", "", false)?;
         let skip_decompress = workflow::get_boolean_input(env, "skip-decompress", "false")?;
-        let digest_mismatch =
-            match workflow::get_input(env, "digest-mismatch", "error", false)?.as_str() {
-                "ignore" => DigestMismatch::Ignore,
-                "info" => DigestMismatch::Info,
-                "warn" => DigestMismatch::Warn,
-                "error" | "" => DigestMismatch::Error,
-                other => return Err(Error::DigestMismatchValue(other.to_owned())),
-            };
+        let digest_mismatch = match workflow::get_input(env, "digest-mismatch", "error", false)?.as_str() {
+            "ignore" => DigestMismatch::Ignore,
+            "info" => DigestMismatch::Info,
+            "warn" => DigestMismatch::Warn,
+            "error" | "" => DigestMismatch::Error,
+            other => return Err(Error::DigestMismatchValue(other.to_owned())),
+        };
         let mut path = if path.is_empty() {
-            env.var("GITHUB_WORKSPACE")
-                .filter(|workspace| !workspace.is_empty())
-                .unwrap_or_else(|| cwd.to_owned())
+            env.var("GITHUB_WORKSPACE").filter(|workspace| !workspace.is_empty()).unwrap_or_else(|| cwd.to_owned())
         } else {
             path
         };
         if path.starts_with('~') {
-            let home = env
-                .var("HOME")
-                .filter(|home| !home.is_empty())
-                .ok_or(Error::NoHome)?;
+            let home = env.var("HOME").filter(|home| !home.is_empty()).ok_or(Error::NoHome)?;
             path = path.replacen('~', &home, 1);
         }
         if !name.is_empty() && !artifact_ids.is_empty() {
@@ -125,30 +102,13 @@ impl DownloadInputs {
             None
         } else {
             let mut parts = repository.split('/');
-            let (owner, repo) = (
-                parts.next().unwrap_or_default(),
-                parts.next().unwrap_or_default(),
-            );
+            let (owner, repo) = (parts.next().unwrap_or_default(), parts.next().unwrap_or_default());
             if owner.is_empty() || repo.is_empty() {
                 return Err(Error::Repository(repository));
             }
-            Some(FindBy {
-                token,
-                owner: owner.to_owned(),
-                repo: repo.to_owned(),
-                run_id: run_id.map(js::to_i64),
-            })
+            Some(FindBy { token, owner: owner.to_owned(), repo: repo.to_owned(), run_id: run_id.map(js::to_i64) })
         };
-        Ok(Self {
-            name,
-            artifact_ids,
-            path,
-            pattern,
-            merge_multiple,
-            find_by,
-            skip_decompress,
-            digest_mismatch,
-        })
+        Ok(Self { name, artifact_ids, path, pattern, merge_multiple, find_by, skip_decompress, digest_mismatch })
     }
 }
 
@@ -210,27 +170,15 @@ pub fn query(inputs: &DownloadInputs, log: &mut Vec<Log>) -> Result<Query, Error
         return Ok(Query::All);
     }
     log.push(Log::Info("Downloading artifacts by ID".to_owned()));
-    let listed: Vec<&str> = inputs
-        .artifact_ids
-        .split(',')
-        .map(js::trim)
-        .filter(|id| !id.is_empty())
-        .collect();
+    let listed: Vec<&str> = inputs.artifact_ids.split(',').map(js::trim).filter(|id| !id.is_empty()).collect();
     if listed.is_empty() {
         return Err(Error::NoArtifactIds);
     }
     let json: Vec<String> = listed.iter().map(|id| json_string(id)).collect();
-    log.push(Log::Debug(format!(
-        "Parsed artifact IDs: [{}]",
-        json.join(",")
-    )));
+    log.push(Log::Debug(format!("Parsed artifact IDs: [{}]", json.join(","))));
     let ids = listed
         .iter()
-        .map(|id| {
-            js::parse_int(id, Some(10))
-                .map(js::to_i64)
-                .ok_or_else(|| Error::ArtifactId((*id).to_owned()))
-        })
+        .map(|id| js::parse_int(id, Some(10)).map(js::to_i64).ok_or_else(|| Error::ArtifactId((*id).to_owned())))
         .collect::<Result<_, _>>()?;
     Ok(Query::ByIds(ids))
 }
@@ -257,12 +205,7 @@ pub struct Planned {
 /// The artifacts to download for `query`, given what the service answered: for
 /// [`Query::ByName`] the artifacts it found by that name, for the others the run's list
 /// through [`latest`].
-pub fn select(
-    inputs: &DownloadInputs,
-    query: &Query,
-    listed: Vec<Artifact>,
-    log: &mut Vec<Log>,
-) -> Result<Vec<Planned>, Error> {
+pub fn select(inputs: &DownloadInputs, query: &Query, listed: Vec<Artifact>, log: &mut Vec<Log>) -> Result<Vec<Planned>, Error> {
     let artifacts = match query {
         Query::ByName(name) => {
             let mut found = listed;
@@ -271,37 +214,22 @@ pub fn select(
             }
             if found.len() > 1 {
                 found.sort_by_key(|artifact| std::cmp::Reverse(artifact.id));
-                log.push(Log::Debug(format!(
-                    "More than one artifact found for a single name, returning newest (id: {})",
-                    found[0].id
-                )));
+                log.push(Log::Debug(format!("More than one artifact found for a single name, returning newest (id: {})", found[0].id)));
             }
             found.truncate(1);
             let artifact = &found[0];
-            log.push(Log::Debug(format!(
-                "Found named artifact '{name}' (ID: {}, Size: {})",
-                artifact.id, artifact.size
-            )));
+            log.push(Log::Debug(format!("Found named artifact '{name}' (ID: {}, Size: {})", artifact.id, artifact.size)));
             found
         }
         Query::ByIds(ids) => {
-            let found: Vec<Artifact> = listed
-                .into_iter()
-                .filter(|artifact| ids.contains(&artifact.id))
-                .collect();
+            let found: Vec<Artifact> = listed.into_iter().filter(|artifact| ids.contains(&artifact.id)).collect();
             if found.is_empty() {
                 return Err(Error::NoArtifactIdFound);
             }
             if found.len() < ids.len() {
-                let missing: Vec<String> = ids
-                    .iter()
-                    .filter(|id| !found.iter().any(|artifact| artifact.id == **id))
-                    .map(ToString::to_string)
-                    .collect();
-                log.push(Log::Warning(format!(
-                    "Could not find the following artifact IDs: {}",
-                    missing.join(", ")
-                )));
+                let missing: Vec<String> =
+                    ids.iter().filter(|id| !found.iter().any(|artifact| artifact.id == **id)).map(ToString::to_string).collect();
+                log.push(Log::Warning(format!("Could not find the following artifact IDs: {}", missing.join(", "))));
             }
             log.push(Log::Debug(format!("Found {} artifacts by ID", found.len())));
             found
@@ -316,27 +244,16 @@ pub fn select(
                 }
                 listed
             } else {
-                log.push(Log::Info(format!(
-                    "Filtering artifacts by pattern '{}'",
-                    inputs.pattern
-                )));
+                log.push(Log::Info(format!("Filtering artifacts by pattern '{}'", inputs.pattern)));
                 let pattern = NamePattern::new(&inputs.pattern)?;
-                let kept: Vec<Artifact> = listed
-                    .into_iter()
-                    .filter(|artifact| pattern.matches(&artifact.name))
-                    .collect();
-                log.push(Log::Debug(format!(
-                    "Filtered from {total} to {} artifacts",
-                    kept.len()
-                )));
+                let kept: Vec<Artifact> = listed.into_iter().filter(|artifact| pattern.matches(&artifact.name)).collect();
+                log.push(Log::Debug(format!("Filtered from {total} to {} artifacts", kept.len())));
                 kept
             }
         }
     };
     if !artifacts.is_empty() {
-        log.push(Log::Info(
-            "Preparing to download the following artifacts:".to_owned(),
-        ));
+        log.push(Log::Info("Preparing to download the following artifacts:".to_owned()));
         for artifact in &artifacts {
             log.push(Log::Info(format!(
                 "- {} (ID: {}, Size: {}, Expected Digest: {})",
@@ -347,16 +264,11 @@ pub fn select(
             )));
         }
     }
-    let one_directory =
-        matches!(query, Query::ByName(_)) || inputs.merge_multiple || artifacts.len() == 1;
+    let one_directory = matches!(query, Query::ByName(_)) || inputs.merge_multiple || artifacts.len() == 1;
     Ok(artifacts
         .into_iter()
         .map(|artifact| {
-            let path = if one_directory {
-                inputs.path.clone()
-            } else {
-                js::join(&inputs.path, &artifact.name)
-            };
+            let path = if one_directory { inputs.path.clone() } else { js::join(&inputs.path, &artifact.name) };
             Planned { artifact, path }
         })
         .collect())
@@ -365,16 +277,13 @@ pub fn select(
 /// Whether a download whose bytes hash to `sha256_hex` mismatches the listed `expected` digest;
 /// an artifact listed without one is not checked.
 pub fn digest_mismatched(expected: Option<&str>, sha256_hex: &str) -> bool {
-    expected
-        .is_some_and(|expected| !expected.is_empty() && expected != format!("sha256:{sha256_hex}"))
+    expected.is_some_and(|expected| !expected.is_empty() && expected != format!("sha256:{sha256_hex}"))
 }
 
 impl DigestMismatch {
     /// The line written for a mismatch of the artifact `name`, if any.
     pub fn line(self, name: &str) -> Option<Log> {
-        let text = format!(
-            "Artifact '{name}' digest validation failed. Please verify the integrity of the artifact."
-        );
+        let text = format!("Artifact '{name}' digest validation failed. Please verify the integrity of the artifact.");
         match self {
             Self::Info => Some(Log::Info(text)),
             Self::Warn => Some(Log::Warning(text)),
@@ -390,10 +299,7 @@ impl DigestMismatch {
 
 /// The lines after every download finished.
 pub fn finished(count: usize) -> [Log; 2] {
-    [
-        Log::Info(format!("Total of {count} artifact(s) downloaded")),
-        Log::Info("Download artifact has finished successfully".to_owned()),
-    ]
+    [Log::Info(format!("Total of {count} artifact(s) downloaded")), Log::Info("Download artifact has finished successfully".to_owned())]
 }
 
 #[cfg(test)]
@@ -405,49 +311,24 @@ mod tests {
     }
 
     fn artifact(name: &str, id: i64) -> Artifact {
-        Artifact {
-            name: name.to_owned(),
-            id,
-            size: 10,
-            digest: None,
-        }
+        Artifact { name: name.to_owned(), id, size: 10, digest: None }
     }
 
     #[test]
     fn the_path_defaults_to_the_workspace_and_resolves() {
         assert_eq!(read(&[("GITHUB_WORKSPACE", "/ws")]).unwrap().path, "/ws");
         assert_eq!(read(&[]).unwrap().path, "/cwd");
-        assert_eq!(
-            read(&[("INPUT_PATH", "out/../dist/")]).unwrap().path,
-            "/cwd/dist"
-        );
+        assert_eq!(read(&[("INPUT_PATH", "out/../dist/")]).unwrap().path, "/cwd/dist");
         // Only the first `~` is replaced, wherever the next `/` is.
-        assert_eq!(
-            read(&[("INPUT_PATH", "~x/~"), ("HOME", "/home/u")])
-                .unwrap()
-                .path,
-            "/home/ux/~"
-        );
+        assert_eq!(read(&[("INPUT_PATH", "~x/~"), ("HOME", "/home/u")]).unwrap().path, "/home/ux/~");
     }
 
     #[test]
     fn inputs_fail_in_the_stock_order() {
-        let error = read(&[
-            ("INPUT_MERGE-MULTIPLE", "1"),
-            ("INPUT_DIGEST-MISMATCH", "loud"),
-        ])
-        .unwrap_err();
+        let error = read(&[("INPUT_MERGE-MULTIPLE", "1"), ("INPUT_DIGEST-MISMATCH", "loud")]).unwrap_err();
         assert!(matches!(error, Error::NotBoolean(name) if name == "merge-multiple"));
-        let error = read(&[
-            ("INPUT_DIGEST-MISMATCH", "loud"),
-            ("INPUT_NAME", "a"),
-            ("INPUT_ARTIFACT-IDS", "1"),
-        ])
-        .unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Invalid value for 'digest-mismatch': 'loud'. Valid options are: ignore, info, warn, error"
-        );
+        let error = read(&[("INPUT_DIGEST-MISMATCH", "loud"), ("INPUT_NAME", "a"), ("INPUT_ARTIFACT-IDS", "1")]).unwrap_err();
+        assert_eq!(error.to_string(), "Invalid value for 'digest-mismatch': 'loud'. Valid options are: ignore, info, warn, error");
         let error = read(&[("INPUT_NAME", "a"), ("INPUT_ARTIFACT-IDS", "1")]).unwrap_err();
         assert_eq!(
             failure_message(&error),
@@ -457,26 +338,10 @@ mod tests {
 
     #[test]
     fn a_token_takes_owner_and_repo_from_repository() {
-        let inputs = read(&[
-            ("INPUT_GITHUB-TOKEN", "t"),
-            ("GITHUB_REPOSITORY", "o/r/extra"),
-            ("GITHUB_RUN_ID", "42x"),
-        ])
-        .unwrap();
-        assert_eq!(
-            inputs.find_by,
-            Some(FindBy {
-                token: "t".into(),
-                owner: "o".into(),
-                repo: "r".into(),
-                run_id: Some(42)
-            })
-        );
+        let inputs = read(&[("INPUT_GITHUB-TOKEN", "t"), ("GITHUB_REPOSITORY", "o/r/extra"), ("GITHUB_RUN_ID", "42x")]).unwrap();
+        assert_eq!(inputs.find_by, Some(FindBy { token: "t".into(), owner: "o".into(), repo: "r".into(), run_id: Some(42) }));
         let error = read(&[("INPUT_GITHUB-TOKEN", "t"), ("INPUT_REPOSITORY", "solo")]).unwrap_err();
-        assert_eq!(
-            error.to_string(),
-            "Invalid repository: 'solo'. Must be in format owner/repo"
-        );
+        assert_eq!(error.to_string(), "Invalid repository: 'solo'. Must be in format owner/repo");
         assert_eq!(read(&[("INPUT_REPOSITORY", "solo")]).unwrap().find_by, None);
     }
 
@@ -485,32 +350,17 @@ mod tests {
         let inputs = read(&[("INPUT_ARTIFACT-IDS", " 12, 7abc ,,")]).unwrap();
         let mut log = Vec::new();
         assert_eq!(query(&inputs, &mut log).unwrap(), Query::ByIds(vec![12, 7]));
-        assert_eq!(
-            log,
-            [
-                Log::Info("Downloading artifacts by ID".into()),
-                Log::Debug("Parsed artifact IDs: [\"12\",\"7abc\"]".into())
-            ]
-        );
+        assert_eq!(log, [Log::Info("Downloading artifacts by ID".into()), Log::Debug("Parsed artifact IDs: [\"12\",\"7abc\"]".into())]);
         let inputs = read(&[("INPUT_ARTIFACT-IDS", " , ")]).unwrap();
-        assert!(matches!(
-            query(&inputs, &mut log),
-            Err(Error::NoArtifactIds)
-        ));
+        assert!(matches!(query(&inputs, &mut log), Err(Error::NoArtifactIds)));
         let inputs = read(&[("INPUT_ARTIFACT-IDS", "1,x")]).unwrap();
-        assert_eq!(
-            query(&inputs, &mut log).unwrap_err().to_string(),
-            "Invalid artifact ID: 'x'. Must be a number."
-        );
+        assert_eq!(query(&inputs, &mut log).unwrap_err().to_string(), "Invalid artifact ID: 'x'. Must be a number.");
     }
 
     #[test]
     fn latest_keeps_the_newest_of_each_name() {
         let mut log = Vec::new();
-        let kept = latest(
-            vec![artifact("a", 1), artifact("b", 2), artifact("a", 3)],
-            &mut log,
-        );
+        let kept = latest(vec![artifact("a", 1), artifact("b", 2), artifact("a", 3)], &mut log);
         assert_eq!(kept, [artifact("a", 3), artifact("b", 2)]);
         assert_eq!(log, [Log::Info("Found 2 artifact(s)".into())]);
     }
@@ -519,38 +369,12 @@ mod tests {
     fn by_name_takes_the_newest_into_the_path_itself() {
         let inputs = read(&[("INPUT_NAME", "a"), ("INPUT_PATH", "/d")]).unwrap();
         let mut log = Vec::new();
-        let plan = select(
-            &inputs,
-            &Query::ByName("a".into()),
-            vec![artifact("a", 1), artifact("a", 5)],
-            &mut log,
-        )
-        .unwrap();
-        assert_eq!(
-            plan,
-            [Planned {
-                artifact: artifact("a", 5),
-                path: "/d".into()
-            }]
-        );
-        assert_eq!(
-            log[0],
-            Log::Debug(
-                "More than one artifact found for a single name, returning newest (id: 5)".into()
-            )
-        );
-        assert_eq!(
-            log.last(),
-            Some(&Log::Info(
-                "- a (ID: 5, Size: 10, Expected Digest: undefined)".into()
-            ))
-        );
+        let plan = select(&inputs, &Query::ByName("a".into()), vec![artifact("a", 1), artifact("a", 5)], &mut log).unwrap();
+        assert_eq!(plan, [Planned { artifact: artifact("a", 5), path: "/d".into() }]);
+        assert_eq!(log[0], Log::Debug("More than one artifact found for a single name, returning newest (id: 5)".into()));
+        assert_eq!(log.last(), Some(&Log::Info("- a (ID: 5, Size: 10, Expected Digest: undefined)".into())));
         let error = select(&inputs, &Query::ByName("a".into()), vec![], &mut log).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .starts_with("Artifact not found for name: a\n        Please ensure")
-        );
+        assert!(error.to_string().starts_with("Artifact not found for name: a\n        Please ensure"));
     }
 
     #[test]
@@ -559,20 +383,9 @@ mod tests {
         let inputs = read(&[("INPUT_PATH", "/d")]).unwrap();
         let mut log = Vec::new();
         let plan = select(&inputs, &Query::All, listed.clone(), &mut log).unwrap();
-        assert_eq!(
-            plan.iter()
-                .map(|planned| planned.path.as_str())
-                .collect::<Vec<_>>(),
-            ["/d/x", "/d/y"]
-        );
+        assert_eq!(plan.iter().map(|planned| planned.path.as_str()).collect::<Vec<_>>(), ["/d/x", "/d/y"]);
         assert_eq!(log[1], Log::Info("No input name, artifact-ids or pattern filtered specified, downloading all artifacts".into()));
-        assert_eq!(
-            log[2],
-            Log::Info(
-                "An extra directory with the artifact name will be created for each download"
-                    .into()
-            )
-        );
+        assert_eq!(log[2], Log::Info("An extra directory with the artifact name will be created for each download".into()));
         let inputs = read(&[("INPUT_PATH", "/d"), ("INPUT_MERGE-MULTIPLE", "true")]).unwrap();
         let plan = select(&inputs, &Query::All, listed.clone(), &mut log).unwrap();
         assert!(plan.iter().all(|planned| planned.path == "/d"));
@@ -580,17 +393,8 @@ mod tests {
         let inputs = read(&[("INPUT_PATH", "/d"), ("INPUT_PATTERN", "x*")]).unwrap();
         let mut log = Vec::new();
         let plan = select(&inputs, &Query::All, listed, &mut log).unwrap();
-        assert_eq!(
-            plan,
-            [Planned {
-                artifact: artifact("x", 2),
-                path: "/d".into()
-            }]
-        );
-        assert_eq!(
-            log[1],
-            Log::Info("Filtering artifacts by pattern 'x*'".into())
-        );
+        assert_eq!(plan, [Planned { artifact: artifact("x", 2), path: "/d".into() }]);
+        assert_eq!(log[1], Log::Info("Filtering artifacts by pattern 'x*'".into()));
         assert_eq!(log[2], Log::Debug("Filtered from 2 to 1 artifacts".into()));
     }
 
@@ -598,40 +402,14 @@ mod tests {
     fn missing_ids_warn_and_none_found_fails() {
         let inputs = read(&[("INPUT_PATH", "/d")]).unwrap();
         let mut log = Vec::new();
-        let plan = select(
-            &inputs,
-            &Query::ByIds(vec![2, 9]),
-            vec![artifact("x", 2), artifact("y", 1)],
-            &mut log,
-        )
-        .unwrap();
+        let plan = select(&inputs, &Query::ByIds(vec![2, 9]), vec![artifact("x", 2), artifact("y", 1)], &mut log).unwrap();
         assert_eq!(plan.len(), 1);
-        assert_eq!(
-            log[0],
-            Log::Warning("Could not find the following artifact IDs: 9".into())
-        );
-        assert!(matches!(
-            select(
-                &inputs,
-                &Query::ByIds(vec![9]),
-                vec![artifact("x", 2)],
-                &mut log
-            ),
-            Err(Error::NoArtifactIdFound)
-        ));
+        assert_eq!(log[0], Log::Warning("Could not find the following artifact IDs: 9".into()));
+        assert!(matches!(select(&inputs, &Query::ByIds(vec![9]), vec![artifact("x", 2)], &mut log), Err(Error::NoArtifactIdFound)));
         // A repeated id counts twice, so the warning lists nothing.
         let mut log = Vec::new();
-        select(
-            &inputs,
-            &Query::ByIds(vec![2, 2]),
-            vec![artifact("x", 2)],
-            &mut log,
-        )
-        .unwrap();
-        assert_eq!(
-            log[0],
-            Log::Warning("Could not find the following artifact IDs: ".into())
-        );
+        select(&inputs, &Query::ByIds(vec![2, 2]), vec![artifact("x", 2)], &mut log).unwrap();
+        assert_eq!(log[0], Log::Warning("Could not find the following artifact IDs: ".into()));
     }
 
     #[test]
@@ -639,10 +417,11 @@ mod tests {
         assert!(!digest_mismatched(Some("sha256:ab"), "ab"));
         assert!(digest_mismatched(Some("sha256:ab"), "cd"));
         assert!(!digest_mismatched(None, "cd"));
-        assert_eq!(DigestMismatch::Warn.line("a"), Some(Log::Warning("Artifact 'a' digest validation failed. Please verify the integrity of the artifact.".into())));
-        let error = DigestMismatch::Error
-            .failure(&["a".into(), "b".into()])
-            .unwrap();
+        assert_eq!(
+            DigestMismatch::Warn.line("a"),
+            Some(Log::Warning("Artifact 'a' digest validation failed. Please verify the integrity of the artifact.".into()))
+        );
+        let error = DigestMismatch::Error.failure(&["a".into(), "b".into()]).unwrap();
         assert_eq!(
             error.to_string(),
             "Digest validation failed for artifact(s): a, b. Use 'digest-mismatch: warn' to continue on mismatch."

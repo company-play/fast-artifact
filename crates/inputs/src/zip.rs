@@ -40,17 +40,12 @@ pub struct ZipEntry {
 }
 
 fn described(list: &[(char, &'static str)]) -> String {
-    list.iter()
-        .map(|(_, what)| *what)
-        .collect::<Vec<_>>()
-        .join(",")
+    list.iter().map(|(_, what)| *what).collect::<Vec<_>>().join(",")
 }
 
 /// The first refused character in `text`, taken in the stock list's order.
 fn refused(text: &str, list: &[(char, &'static str)]) -> Option<&'static str> {
-    list.iter()
-        .find(|(c, _)| text.contains(*c))
-        .map(|(_, what)| *what)
+    list.iter().find(|(c, _)| text.contains(*c)).map(|(_, what)| *what)
 }
 
 /// `validateArtifactName`.
@@ -58,17 +53,9 @@ pub fn validate_artifact_name(name: &str) -> Result<(), Error> {
     if name.is_empty() {
         return Err(Error::EmptyArtifactName);
     }
-    let list: Vec<(char, &'static str)> = PATH_CHARACTERS
-        .iter()
-        .chain(&NAME_CHARACTERS)
-        .copied()
-        .collect();
+    let list: Vec<(char, &'static str)> = PATH_CHARACTERS.iter().chain(&NAME_CHARACTERS).copied().collect();
     match refused(name, &list) {
-        Some(what) => Err(Error::ArtifactName {
-            name: name.to_owned(),
-            what,
-            all: described(&list),
-        }),
+        Some(what) => Err(Error::ArtifactName { name: name.to_owned(), what, all: described(&list) }),
         None => Ok(()),
     }
 }
@@ -79,11 +66,7 @@ pub fn validate_file_path(path: &str) -> Result<(), Error> {
         return Err(Error::EmptyFilePath);
     }
     match refused(path, &PATH_CHARACTERS) {
-        Some(what) => Err(Error::FilePath {
-            path: path.to_owned(),
-            what,
-            all: described(&PATH_CHARACTERS),
-        }),
+        Some(what) => Err(Error::FilePath { path: path.to_owned(), what, all: described(&PATH_CHARACTERS) }),
         None => Ok(()),
     }
 }
@@ -119,15 +102,8 @@ pub fn sanitize(name: &str) -> String {
             in_run = false;
         }
     }
-    let word = joined
-        .bytes()
-        .take_while(|b| b.is_ascii_alphanumeric() || *b == b'_')
-        .count();
-    let mut out = if word > 0 && joined.as_bytes().get(word) == Some(&b':') {
-        &joined[word + 1..]
-    } else {
-        &joined[..]
-    };
+    let word = joined.bytes().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+    let mut out = if word > 0 && joined.as_bytes().get(word) == Some(&b':') { &joined[word + 1..] } else { &joined[..] };
     loop {
         if let Some(rest) = out.strip_prefix("../") {
             out = rest;
@@ -152,29 +128,17 @@ pub fn entries(files: &[String], root: &str) -> Result<Vec<ZipEntry>, Error> {
     for file in files {
         let meta = match fs::symlink_metadata(file) {
             Ok(meta) => meta,
-            Err(error)
-                if matches!(
-                    error.kind(),
-                    io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                ) =>
-            {
+            Err(error) if matches!(error.kind(), io::ErrorKind::NotFound | io::ErrorKind::NotADirectory) => {
                 return Err(Error::FileMissing(file.clone()));
             }
             Err(source) => {
-                return Err(Error::Fs {
-                    op: "lstat",
-                    path: file.clone(),
-                    source,
-                });
+                return Err(Error::Fs { op: "lstat", path: file.clone(), source });
             }
         };
         if meta.is_dir() {
             let directory = file.replacen(&root, "", 1);
             validate_file_path(&directory)?;
-            out.push(ZipEntry {
-                zip_name: sanitize(&directory),
-                source: None,
-            });
+            out.push(ZipEntry { zip_name: sanitize(&directory), source: None });
             continue;
         }
         let path = absolute(&js::normalize(file))?;
@@ -184,18 +148,11 @@ pub fn entries(files: &[String], root: &str) -> Result<Vec<ZipEntry>, Error> {
         let upload_path = &path[root.len()..];
         validate_file_path(upload_path)?;
         let source = if meta.file_type().is_symlink() {
-            fs::canonicalize(&path).map_err(|source| Error::Fs {
-                op: "realpath",
-                path: path.clone(),
-                source,
-            })?
+            fs::canonicalize(&path).map_err(|source| Error::Fs { op: "realpath", path: path.clone(), source })?
         } else {
             PathBuf::from(&path)
         };
-        out.push(ZipEntry {
-            zip_name: sanitize(upload_path),
-            source: Some(source),
-        });
+        out.push(ZipEntry { zip_name: sanitize(upload_path), source: Some(source) });
     }
     Ok(out)
 }
@@ -205,11 +162,7 @@ fn absolute(path: &str) -> Result<String, Error> {
     if path.starts_with('/') {
         return Ok(js::resolve("/", path));
     }
-    let cwd = std::env::current_dir().map_err(|source| Error::Fs {
-        op: "uv_cwd",
-        path: String::new(),
-        source,
-    })?;
+    let cwd = std::env::current_dir().map_err(|source| Error::Fs { op: "uv_cwd", path: String::new(), source })?;
     Ok(js::resolve(&cwd.to_string_lossy(), path))
 }
 
@@ -230,10 +183,7 @@ mod tests {
     #[test]
     fn artifact_names_refuse_path_characters_and_slashes() {
         assert!(validate_artifact_name("my-artifact (linux) 1.0").is_ok());
-        assert_eq!(
-            validate_artifact_name("").unwrap_err().to_string(),
-            "Provided artifact name input during validation is empty"
-        );
+        assert_eq!(validate_artifact_name("").unwrap_err().to_string(), "Provided artifact name input during validation is empty");
         let error = validate_artifact_name("a/b:c").unwrap_err().to_string();
         assert!(error.starts_with("The artifact name is not valid: a/b:c. Contains the following character:  Colon :\n          \nInvalid characters include:  Double quote \", Colon :, Less than <, Greater than >, Vertical bar |, Asterisk *, Question mark ?, Carriage return \\r, Line feed \\n, Backslash \\, Forward slash /\n"));
         assert!(validate_artifact_name("a\\b").is_err());
@@ -243,7 +193,9 @@ mod tests {
     fn file_paths_may_hold_slashes_but_not_colons() {
         assert!(validate_file_path("/a/b\\c").is_ok());
         let error = validate_file_path("/a/b?.txt").unwrap_err().to_string();
-        assert!(error.starts_with("The path for one of the files in artifact is not valid: /a/b?.txt. Contains the following character:  Question mark ?\n"));
+        assert!(error.starts_with(
+            "The path for one of the files in artifact is not valid: /a/b?.txt. Contains the following character:  Question mark ?\n"
+        ));
         assert!(error.ends_with("different file systems.\n          "));
     }
 
@@ -252,32 +204,14 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("inputs-zip-{}", std::process::id()));
         fs::create_dir_all(dir.join("empty")).unwrap();
         fs::write(dir.join("f.txt"), "x").unwrap();
-        let root = fs::canonicalize(&dir)
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
+        let root = fs::canonicalize(&dir).unwrap().to_string_lossy().into_owned();
         let files = [format!("{root}/empty"), format!("{root}/f.txt")];
         let entries = entries(&files, &root).unwrap();
-        assert_eq!(
-            entries[0],
-            ZipEntry {
-                zip_name: "empty".to_owned(),
-                source: None
-            }
-        );
+        assert_eq!(entries[0], ZipEntry { zip_name: "empty".to_owned(), source: None });
         assert_eq!(entries[1].zip_name, "f.txt");
-        assert!(matches!(
-            super::entries(&[format!("{root}/gone")], &root),
-            Err(Error::FileMissing(_))
-        ));
-        assert!(matches!(
-            super::entries(&["/elsewhere/x".to_owned()], &root),
-            Err(Error::NotUnderRoot { .. } | Error::FileMissing(_))
-        ));
-        assert!(matches!(
-            validate_root_directory(&files[1]),
-            Err(Error::RootNotDirectory(_))
-        ));
+        assert!(matches!(super::entries(&[format!("{root}/gone")], &root), Err(Error::FileMissing(_))));
+        assert!(matches!(super::entries(&["/elsewhere/x".to_owned()], &root), Err(Error::NotUnderRoot { .. } | Error::FileMissing(_))));
+        assert!(matches!(validate_root_directory(&files[1]), Err(Error::RootNotDirectory(_))));
         fs::remove_dir_all(&dir).unwrap();
     }
 }

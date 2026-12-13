@@ -124,7 +124,30 @@ Download:
 
 - The zip is fast-artifact's own: the same entries and names, compressed with libdeflate in
   parallel chunks, so its bytes, size and `artifact-digest` differ from the stock action's for
-  the same files.
+  the same files. A `compression-level` of 0 stores; any other level `L` runs libdeflate's
+  level `L + 1`, which makes a zip no larger than zlib's level `L` and makes it faster. Files are
+  read and compressed on every core in 4 MiB chunks.
+- Upload sends its 8 MiB blocks on 8 connections when `ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY` is
+  not set, where the stock action uses 5; when it is set, the stock rules and caps apply.
+- Upload has no stall timeout: `ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS` is not read, and a block
+  request that fails is tried again by the Azure storage SDK's rules.
+- Download reads each artifact on parallel ranges, one connection per 8 MiB of it from 1 to 32,
+  and unpacks it as the ranges arrive. A range that runs long is raced by another request, a
+  failed range is tried again on a new connection, and an expired URL is signed anew. The stock
+  download reads one stream, gives up on 30 seconds of silence, and starts the whole artifact
+  again up to five times.
+- Download fetches five artifacts at a time. The stock action starts every artifact's download
+  at once and waits for them five at a time.
+- A download that fails says why, after `Unable to download and extract artifact: `, where the
+  stock action says `Artifact download failed after 5 retries.`
+- A raw payload's file name from `Content-Disposition` that is empty, `.` or `..` fails its
+  download; the stock action tries to write it and fails there.
+- An `ACTIONS_ARTIFACT_MAX_ARTIFACT_COUNT` that is not a number of at least 1 fails either
+  command with an error line. The stock actions throw it while loading, before any line.
+- REST calls send `X-GitHub-Api-Version: 2022-11-28`, and all of them carry the artifact
+  client's user agent; the stock download sends Octokit's for the download redirect.
+- The value of any `sig=` in a line written is replaced by `REDACTED`, so no signed URL's
+  signature reaches the log.
 - A `compression-level` zlib refuses (below -1 or above 9) fails before anything is created,
   with zlib's message. The stock action creates the artifact and then fails in its compressor.
 - An expiry is counted in 24-hour days from now; the stock action adds calendar days in the

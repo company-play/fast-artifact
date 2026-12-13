@@ -1,6 +1,7 @@
 //! The artifact service's Twirp JSON methods.
 
 use std::fmt;
+use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
@@ -12,7 +13,7 @@ use ureq::Agent;
 
 use crate::http::{self, network_code};
 use crate::time::{format_timestamp, parse_timestamp};
-use crate::{Error, Failure};
+use crate::{Error, Failure, Level, Log};
 
 /// The Twirp service every method belongs to.
 const SERVICE: &str = "github.actions.results.api.v1.ArtifactService";
@@ -46,20 +47,11 @@ impl BackendIds {
             scp: String,
         }
         let payload = token.split('.').nth(1).ok_or(Error::Token)?;
-        let json = URL_SAFE_NO_PAD
-            .decode(payload.trim_end_matches('='))
-            .map_err(|_| Error::Token)?;
+        let json = URL_SAFE_NO_PAD.decode(payload.trim_end_matches('=')).map_err(|_| Error::Token)?;
         let claims: Claims = serde_json::from_slice(&json).map_err(|_| Error::Token)?;
-        let scope = claims
-            .scp
-            .split(' ')
-            .find(|scope| scope.split(':').next() == Some("Actions.Results"))
-            .ok_or(Error::Token)?;
+        let scope = claims.scp.split(' ').find(|scope| scope.split(':').next() == Some("Actions.Results")).ok_or(Error::Token)?;
         match scope.split(':').collect::<Vec<_>>()[..] {
-            [_, run, job] => Ok(Self {
-                run: run.to_owned(),
-                job: job.to_owned(),
-            }),
+            [_, run, job] => Ok(Self { run: run.to_owned(), job: job.to_owned() }),
             _ => Err(Error::Token),
         }
     }
@@ -85,12 +77,7 @@ pub struct TwirpRetry {
 
 impl Default for TwirpRetry {
     fn default() -> Self {
-        Self {
-            attempts: 5,
-            base: Duration::from_secs(8),
-            multiplier: 1.5,
-            max_total: Duration::from_secs(120),
-        }
+        Self { attempts: 5, base: Duration::from_secs(8), multiplier: 1.5, max_total: Duration::from_secs(120) }
     }
 }
 
@@ -121,7 +108,7 @@ pub struct Config {
     /// How calls are tried again.
     pub retry: TwirpRetry,
     /// Where the lines a user sees go, such as a retry's announcement.
-    pub log: fn(&str),
+    pub log: Log,
 }
 
 impl fmt::Debug for Config {
@@ -144,49 +131,30 @@ impl Config {
 
     /// The configuration from variables `var` looks up by name.
     pub fn from_vars(var: impl Fn(&str) -> Option<String>) -> Result<Self, Error> {
-        let present = |name: &'static str| {
-            var(name)
-                .filter(|v| !v.is_empty())
-                .ok_or(Error::MissingEnv(name))
-        };
+        let present = |name: &'static str| var(name).filter(|v| !v.is_empty()).ok_or(Error::MissingEnv(name));
         let token = present("ACTIONS_RUNTIME_TOKEN")?;
         let results_url = origin(&present("ACTIONS_RESULTS_URL")?)?;
         let ids = BackendIds::from_token(&token)?;
         let user_agent = user_agent(var("ACTIONS_ORCHESTRATION_ID").as_deref());
-        Ok(Self {
-            results_url,
-            token,
-            ids,
-            user_agent,
-            retry: TwirpRetry::default(),
-            log: stderr,
-        })
+        Ok(Self { results_url, token, ids, user_agent, retry: TwirpRetry::default(), log: stderr() })
     }
 }
 
-/// Prints a line to standard error, where a step's log shows it.
-fn stderr(line: &str) {
-    eprintln!("{line}");
+/// Lines to standard error, where a step's log shows them; debug lines are left out.
+fn stderr() -> Log {
+    Arc::new(|level, line| {
+        if level != Level::Debug {
+            eprintln!("{line}");
+        }
+    })
 }
 
 /// The `User-Agent` sent: the stock client's, this crate's, and the orchestration id the runner
 /// sets, cleaned as `@actions/http-client` cleans it.
 pub fn user_agent(orchestration_id: Option<&str>) -> String {
-    let mut agent = format!(
-        "@actions/artifact-{STOCK_VERSION} fast-artifact/{}",
-        env!("CARGO_PKG_VERSION")
-    );
+    let mut agent = format!("@actions/artifact-{STOCK_VERSION} fast-artifact/{}", env!("CARGO_PKG_VERSION"));
     if let Some(id) = orchestration_id.filter(|id| !id.is_empty()) {
-        let clean: String = id
-            .chars()
-            .map(|c| {
-                if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') {
-                    c
-                } else {
-                    '_'
-                }
-            })
-            .collect();
+        let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
         agent.push_str(&format!(" actions_orchestration_id/{clean}"));
     }
     agent
@@ -254,10 +222,7 @@ pub struct Service {
 impl Service {
     /// A client calling as `config` says.
     pub fn new(config: Config) -> Self {
-        Self {
-            agent: http::agent(&config.user_agent, 1),
-            config,
-        }
+        Self { agent: http::agent(&config.user_agent, 1), config }
     }
 
     /// A client for the job the runner's variables name.
@@ -272,12 +237,7 @@ impl Service {
 
     /// Creates artifact `name` whose content type is `mime_type`, kept until `expires_at` or the
     /// repository's default; answers the signed URL its bytes go to.
-    pub fn create(
-        &self,
-        name: &str,
-        mime_type: &str,
-        expires_at: Option<SystemTime>,
-    ) -> Result<String, Error> {
+    pub fn create(&self, name: &str, mime_type: &str, expires_at: Option<SystemTime>) -> Result<String, Error> {
         let request = CreateRequest {
             ids: self.wire_ids(),
             name,
@@ -314,17 +274,9 @@ impl Service {
             Filter::Name(name) => (Some(name.as_str()), None),
             Filter::Id(id) => (None, Some(id.to_string())),
         };
-        let request = ListRequest {
-            ids: self.wire_ids(),
-            name_filter,
-            id_filter,
-        };
+        let request = ListRequest { ids: self.wire_ids(), name_filter, id_filter };
         let answer: ListResponse = self.call("ListArtifacts", &request)?;
-        Ok(answer
-            .artifacts
-            .into_iter()
-            .map(WireArtifact::into_artifact)
-            .collect())
+        Ok(answer.artifacts.into_iter().map(WireArtifact::into_artifact).collect())
     }
 
     /// The run's newest artifact named `name`.
@@ -340,47 +292,43 @@ impl Service {
 
     /// A signed download URL of this job's run's artifact `name`.
     pub fn signed_url(&self, name: &str) -> Result<String, Error> {
-        let request = NamedRequest {
-            ids: self.wire_ids(),
-            name,
-        };
+        let request = NamedRequest { ids: self.wire_ids(), name };
         let answer: SignedUrlResponse = self.call("GetSignedArtifactURL", &request)?;
         Ok(answer.signed_url)
     }
 
     /// A signed download URL of `artifact`, under the run and job that uploaded it.
     pub fn signed_url_of(&self, artifact: &Artifact) -> Result<String, Error> {
-        let request = NamedRequest {
-            ids: WireIds::of(&artifact.ids),
-            name: &artifact.name,
-        };
+        let request = NamedRequest { ids: WireIds::of(&artifact.ids), name: &artifact.name };
         let answer: SignedUrlResponse = self.call("GetSignedArtifactURL", &request)?;
         Ok(answer.signed_url)
     }
 
     /// Deletes the run's newest artifact named `name`; answers its id.
     pub fn delete(&self, name: &str) -> Result<u64, Error> {
-        let artifact = self
-            .newest(name)
-            .ok_or_else(|| Error::NotFound(format!("Artifact not found for name: {name}")))??;
-        let request = NamedRequest {
-            ids: WireIds::of(&artifact.ids),
-            name: &artifact.name,
-        };
+        let artifact = self.newest(name).ok_or_else(|| Error::NotFound(format!("Artifact not found for name: {name}")))??;
+        let request = NamedRequest { ids: WireIds::of(&artifact.ids), name: &artifact.name };
         let answer: DeleteResponse = self.call("DeleteArtifact", &request)?;
-        (self.config.log)(&format!(
-            "Artifact '{name}' (ID: {}) deleted",
-            answer.artifact_id
-        ));
+        (self.config.log)(Level::Info, &format!("Artifact '{name}' (ID: {}) deleted", answer.artifact_id));
         Ok(answer.artifact_id)
     }
 
-    /// The newest artifact named `name`, `None` when there is none.
+    /// The newest artifact named `name`, `None` when there is none; several write the debug
+    /// line `@actions/artifact` writes.
     fn newest(&self, name: &str) -> Option<Result<Artifact, Error>> {
-        match self.list(&Filter::Name(name.to_owned())) {
-            Ok(found) => found.into_iter().max_by_key(|artifact| artifact.id).map(Ok),
-            Err(error) => Some(Err(error)),
+        let found = match self.list(&Filter::Name(name.to_owned())) {
+            Ok(found) => found,
+            Err(error) => return Some(Err(error)),
+        };
+        let several = found.len() > 1;
+        let newest = found.into_iter().max_by_key(|artifact| artifact.id)?;
+        if several {
+            (self.config.log)(
+                Level::Debug,
+                &format!("More than one artifact found for a single name, returning newest (id: {})", newest.id),
+            );
         }
+        Some(Ok(newest))
     }
 
     fn wire_ids(&self) -> WireIds<'_> {
@@ -388,61 +336,44 @@ impl Service {
     }
 
     /// Calls `method` with `request`, trying again as `@actions/artifact` does.
-    fn call<Q: Serialize, A: DeserializeOwned>(
-        &self,
-        method: &'static str,
-        request: &Q,
-    ) -> Result<A, Error> {
+    fn call<Q: Serialize, A: DeserializeOwned>(&self, method: &'static str, request: &Q) -> Result<A, Error> {
         let url = format!("{}/twirp/{SERVICE}/{method}", self.config.results_url);
-        let body =
-            serde_json::to_string(request).map_err(|source| Error::Decode { method, source })?;
+        let body = serde_json::to_string(request).map_err(|source| Error::Decode { method, source })?;
         let retry = &self.config.retry;
         let fail = |failure| Error::Twirp { method, failure };
         let mut waited = Duration::ZERO;
         for attempt in 0..retry.attempts {
             let (retryable, message, retry_after) = match self.attempt(&url, &body) {
                 Answer::Done(value) => {
-                    return serde_json::from_value(value)
-                        .map_err(|source| Error::Decode { method, source });
+                    return serde_json::from_value(value).map_err(|source| Error::Decode { method, source });
                 }
                 Answer::Usage => return Err(fail(Failure::Usage)),
                 Answer::Unreachable(code) => return Err(fail(Failure::Network(code))),
-                Answer::Failed {
-                    retryable,
-                    message,
-                    retry_after,
-                } => (retryable, message, retry_after),
+                Answer::Failed { retryable, message, retry_after } => (retryable, message, retry_after),
             };
             if !retryable {
                 return Err(fail(Failure::NonRetryable(message)));
             }
             if attempt + 1 == retry.attempts {
-                return Err(fail(Failure::Exhausted {
-                    attempts: retry.attempts,
-                    last: message,
-                }));
+                return Err(fail(Failure::Exhausted { attempts: retry.attempts, last: message }));
             }
             let wait = retry_after.unwrap_or_else(|| retry.wait(attempt));
             if waited + wait > retry.max_total {
-                return Err(fail(Failure::WaitExceeded {
-                    wait_ms: wait.as_millis(),
-                    max_ms: retry.max_total.as_millis(),
-                    last: message,
-                }));
+                return Err(fail(Failure::WaitExceeded { wait_ms: wait.as_millis(), max_ms: retry.max_total.as_millis(), last: message }));
             }
-            (self.config.log)(&format!(
-                "Attempt {} of {} failed with error: {message}. Retrying request in {} ms...",
-                attempt + 1,
-                retry.attempts,
-                wait.as_millis()
-            ));
+            (self.config.log)(
+                Level::Info,
+                &format!(
+                    "Attempt {} of {} failed with error: {message}. Retrying request in {} ms...",
+                    attempt + 1,
+                    retry.attempts,
+                    wait.as_millis()
+                ),
+            );
             thread::sleep(wait);
             waited += wait;
         }
-        Err(fail(Failure::Exhausted {
-            attempts: retry.attempts,
-            last: "no attempt was allowed".to_owned(),
-        }))
+        Err(fail(Failure::Exhausted { attempts: retry.attempts, last: "no attempt was allowed".to_owned() }))
     }
 
     /// One attempt of a call.
@@ -458,61 +389,35 @@ impl Service {
             Err(error) => {
                 return match network_code(&error) {
                     Some(code) => Answer::Unreachable(code),
-                    None => Answer::Failed {
-                        retryable: true,
-                        message: error.to_string(),
-                        retry_after: None,
-                    },
+                    None => Answer::Failed { retryable: true, message: error.to_string(), retry_after: None },
                 };
             }
         };
         let status = response.status();
-        let retry_after = (status.as_u16() == 429)
-            .then(|| retry_after(&response))
-            .flatten();
+        let retry_after = (status.as_u16() == 429).then(|| retry_after(&response)).flatten();
         let text = match response.into_body().read_to_string() {
             Ok(text) => text,
             Err(error) => {
-                return Answer::Failed {
-                    retryable: true,
-                    message: error.to_string(),
-                    retry_after,
-                };
+                return Answer::Failed { retryable: true, message: error.to_string(), retry_after };
             }
         };
         let value: serde_json::Value = match serde_json::from_str(&text) {
             Ok(value) => value,
             Err(error) => {
-                return Answer::Failed {
-                    retryable: true,
-                    message: error.to_string(),
-                    retry_after,
-                };
+                return Answer::Failed { retryable: true, message: error.to_string(), retry_after };
             }
         };
         if status.is_success() {
             return Answer::Done(value);
         }
-        let mut message = format!(
-            "Failed request: ({}) {}",
-            status.as_u16(),
-            status.canonical_reason().unwrap_or_default()
-        );
-        if let Some(msg) = value
-            .get("msg")
-            .and_then(|m| m.as_str())
-            .filter(|m| !m.is_empty())
-        {
+        let mut message = format!("Failed request: ({}) {}", status.as_u16(), status.canonical_reason().unwrap_or_default());
+        if let Some(msg) = value.get("msg").and_then(|m| m.as_str()).filter(|m| !m.is_empty()) {
             if msg.contains("insufficient usage") {
                 return Answer::Usage;
             }
             message = format!("{message}: {msg}");
         }
-        Answer::Failed {
-            retryable: RETRIED.contains(&status.as_u16()),
-            message,
-            retry_after,
-        }
+        Answer::Failed { retryable: RETRIED.contains(&status.as_u16()), message, retry_after }
     }
 }
 
@@ -525,11 +430,7 @@ enum Answer {
     /// The service could not be reached.
     Unreachable(&'static str),
     /// Any other failure.
-    Failed {
-        retryable: bool,
-        message: String,
-        retry_after: Option<Duration>,
-    },
+    Failed { retryable: bool, message: String, retry_after: Option<Duration> },
 }
 
 /// A positive whole number of seconds in `Retry-After`; dates are not read.
@@ -538,11 +439,7 @@ fn retry_after(response: &ureq::http::Response<ureq::Body>) -> Option<Duration> 
     if value.is_empty() || !value.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
-    value
-        .parse()
-        .ok()
-        .filter(|&secs| secs > 0)
-        .map(Duration::from_secs)
+    value.parse().ok().filter(|&secs| secs > 0).map(Duration::from_secs)
 }
 
 #[derive(Serialize)]
@@ -553,10 +450,7 @@ struct WireIds<'a> {
 
 impl<'a> WireIds<'a> {
     fn of(ids: &'a BackendIds) -> Self {
-        Self {
-            workflow_run_backend_id: &ids.run,
-            workflow_job_run_backend_id: &ids.job,
-        }
+        Self { workflow_run_backend_id: &ids.run, workflow_job_run_backend_id: &ids.job }
     }
 }
 
@@ -646,10 +540,7 @@ impl WireArtifact {
             size: self.size,
             created_at: self.created_at.as_deref().and_then(parse_timestamp),
             digest: self.digest,
-            ids: BackendIds {
-                run: self.workflow_run_backend_id,
-                job: self.workflow_job_run_backend_id,
-            },
+            ids: BackendIds { run: self.workflow_run_backend_id, job: self.workflow_job_run_backend_id },
         }
     }
 }
@@ -688,11 +579,9 @@ fn string_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Str
         Plain(String),
         Object { value: String },
     }
-    Ok(
-        Option::<Wrapped>::deserialize(deserializer)?.map(|w| match w {
-            Wrapped::Plain(value) | Wrapped::Object { value } => value,
-        }),
-    )
+    Ok(Option::<Wrapped>::deserialize(deserializer)?.map(|w| match w {
+        Wrapped::Plain(value) | Wrapped::Object { value } => value,
+    }))
 }
 
 #[cfg(test)]
@@ -705,16 +594,8 @@ mod tests {
 
     #[test]
     fn backend_ids_come_from_the_results_scope() {
-        let ids = BackendIds::from_token(&token(
-            r#"{"scp":"Actions.ExampleScope Actions.Results:run-1:job-2"}"#,
-        ));
-        assert_eq!(
-            ids.unwrap(),
-            BackendIds {
-                run: "run-1".into(),
-                job: "job-2".into()
-            }
-        );
+        let ids = BackendIds::from_token(&token(r#"{"scp":"Actions.ExampleScope Actions.Results:run-1:job-2"}"#));
+        assert_eq!(ids.unwrap(), BackendIds { run: "run-1".into(), job: "job-2".into() });
         assert!(BackendIds::from_token(&token(r#"{"scp":"Actions.Results:run-1"}"#)).is_err());
         assert!(BackendIds::from_token(&token(r#"{"sub":"x"}"#)).is_err());
         assert!(BackendIds::from_token("not a token").is_err());
@@ -725,25 +606,16 @@ mod tests {
         let token = token(r#"{"scp":"Actions.Results:r:j"}"#);
         let vars = |name: &str| match name {
             "ACTIONS_RUNTIME_TOKEN" => Some(token.clone()),
-            "ACTIONS_RESULTS_URL" => {
-                Some("https://Results.example.com:8443/twirp/x?y=1".to_owned())
-            }
+            "ACTIONS_RESULTS_URL" => Some("https://Results.example.com:8443/twirp/x?y=1".to_owned()),
             "ACTIONS_ORCHESTRATION_ID" => Some("abc/1 2".to_owned()),
             _ => None,
         };
         let config = Config::from_vars(vars).unwrap();
         assert_eq!(config.results_url, "https://results.example.com:8443");
         assert!(config.user_agent.starts_with("@actions/artifact-"));
-        assert!(
-            config
-                .user_agent
-                .ends_with(" actions_orchestration_id/abc_1_2")
-        );
+        assert!(config.user_agent.ends_with(" actions_orchestration_id/abc_1_2"));
         let missing = Config::from_vars(|_| None).unwrap_err().to_string();
-        assert_eq!(
-            missing,
-            "Unable to get the ACTIONS_RUNTIME_TOKEN env variable"
-        );
+        assert_eq!(missing, "Unable to get the ACTIONS_RUNTIME_TOKEN env variable");
     }
 
     #[test]

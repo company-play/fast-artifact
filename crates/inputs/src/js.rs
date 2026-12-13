@@ -6,13 +6,7 @@ pub fn is_space(c: char) -> bool {
     matches!(
         c,
         '\t' | '\n' | '\u{B}' | '\u{C}' | '\r' | ' ' | '\u{A0}' | '\u{1680}' | '\u{2000}'
-            ..='\u{200A}'
-                | '\u{2028}'
-                | '\u{2029}'
-                | '\u{202F}'
-                | '\u{205F}'
-                | '\u{3000}'
-                | '\u{FEFF}'
+            ..='\u{200A}' | '\u{2028}' | '\u{2029}' | '\u{202F}' | '\u{205F}' | '\u{3000}' | '\u{FEFF}'
     )
 }
 
@@ -53,9 +47,7 @@ pub fn parse_int(text: &str, radix: Option<u32>) -> Option<f64> {
         }
         _ => text,
     };
-    let end = text
-        .find(|c: char| c.to_digit(base).is_none())
-        .unwrap_or(text.len());
+    let end = text.find(|c: char| c.to_digit(base).is_none()).unwrap_or(text.len());
     let digits = &text[..end];
     if digits.is_empty() {
         return None;
@@ -63,9 +55,7 @@ pub fn parse_int(text: &str, radix: Option<u32>) -> Option<f64> {
     let value = if base == 10 {
         digits.parse::<f64>().ok()?
     } else {
-        digits.chars().fold(0.0, |sum, c| {
-            sum * f64::from(base) + f64::from(c.to_digit(base).unwrap_or(0))
-        })
+        digits.chars().fold(0.0, |sum, c| sum * f64::from(base) + f64::from(c.to_digit(base).unwrap_or(0)))
     };
     Some(if negative { -value } else { value })
 }
@@ -85,11 +75,7 @@ pub fn number_to_string(value: Option<f64>) -> String {
     }
     if value.abs() < 1e21 {
         // Rust prints the shortest round-trip digits without an exponent, as JavaScript does here.
-        return if value == 0.0 {
-            "0".to_owned()
-        } else {
-            format!("{value}")
-        };
+        return if value == 0.0 { "0".to_owned() } else { format!("{value}") };
     }
     let text = format!("{value:e}");
     match text.split_once('e') {
@@ -237,10 +223,7 @@ mod tests {
         assert_eq!(number_to_string(Some(123.0)), "123");
         assert_eq!(number_to_string(None), "NaN");
         assert_eq!(number_to_string(Some(-0.0)), "0");
-        assert_eq!(
-            number_to_string(Some(12345678901234567890.0)),
-            "12345678901234567000"
-        );
+        assert_eq!(number_to_string(Some(12345678901234567890.0)), "12345678901234567000");
         assert_eq!(number_to_string(Some(1e21)), "1e+21");
     }
 

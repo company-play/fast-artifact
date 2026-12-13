@@ -24,15 +24,9 @@ const NAME_CHARACTERS: [(char, &str); 2] = [('\\', " Backslash \\"), ('/', " For
 /// refuses.
 pub fn validate_name(name: &str) -> Result<(), Error> {
     if name.is_empty() {
-        return Err(Error::Invalid(
-            "Provided artifact name input during validation is empty".into(),
-        ));
+        return Err(Error::Invalid("Provided artifact name input during validation is empty".into()));
     }
-    let all: Vec<(char, &str)> = PATH_CHARACTERS
-        .iter()
-        .chain(&NAME_CHARACTERS)
-        .copied()
-        .collect();
+    let all: Vec<(char, &str)> = PATH_CHARACTERS.iter().chain(&NAME_CHARACTERS).copied().collect();
     if let Some((_, said)) = all.iter().find(|(c, _)| name.contains(*c)) {
         return Err(Error::Invalid(format!(
             "The artifact name is not valid: {name}. Contains the following character: {said}
@@ -50,9 +44,7 @@ These characters are not allowed in the artifact name due to limitations with ce
 /// the service refuses.
 pub fn validate_path(path: &str) -> Result<(), Error> {
     if path.is_empty() {
-        return Err(Error::Invalid(
-            "Provided file path input during validation is empty".into(),
-        ));
+        return Err(Error::Invalid("Provided file path input during validation is empty".into()));
     }
     if let Some((_, said)) = PATH_CHARACTERS.iter().find(|(c, _)| path.contains(*c)) {
         return Err(Error::Invalid(format!(
@@ -70,21 +62,13 @@ The following characters are not allowed in files that are uploaded due to limit
 
 /// The descriptions joined as JavaScript's `Array.toString` joins them.
 fn listed(characters: &[(char, &str)]) -> String {
-    characters
-        .iter()
-        .map(|(_, said)| *said)
-        .collect::<Vec<_>>()
-        .join(",")
+    characters.iter().map(|(_, said)| *said).collect::<Vec<_>>().join(",")
 }
 
 /// The content type `@actions/artifact` gives an uploaded file by its extension; a zip is
 /// `application/zip`.
 pub fn mime_type(file_name: &str) -> &'static str {
-    let extension = Path::new(file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
+    let extension = Path::new(file_name).extension().and_then(|e| e.to_str()).map(str::to_ascii_lowercase).unwrap_or_default();
     match extension.as_str() {
         "txt" => "text/plain",
         "html" | "htm" => "text/html",

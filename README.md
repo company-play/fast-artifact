@@ -4,9 +4,9 @@ Drop-in replacements for `actions/upload-artifact` and `actions/download-artifac
 times faster and make slightly smaller artifacts, while every artifact stays an ordinary zip that
 the stock actions, `gh run download`, the browser download and any unzip read.
 
-> **Status: early.** The packer, the unpacker, the artifact service client and the stock-action
-> input handling are built and tested. The `upload` and `download` commands that join them, and
-> the first release, are in progress. The numbers below are for the packing step.
+> **Status: early.** The `upload` and `download` commands are built and tested against a local
+> stand-in for GitHub's artifact service; runs on real runners and the first release are in
+> progress. The numbers below are for the packing step.
 
 ## Benchmarks
 
@@ -102,6 +102,7 @@ differences. The ones worth knowing:
 | `crates/zipfmt` | The zip records, written and read, zip64 included |
 | `crates/pardeflate` | Chunk compression, inflate and CRC-32 over the bundled libdeflate |
 | `crates/libdeflate-chunk-sys` | The bundled libdeflate with the chunk addition |
+| `crates/fake-github` | A local stand-in for the artifact service, for tests |
 | `bench/` | The benchmark and its results |
 | `third_party/` | libdeflate and the patch applied to it |
 

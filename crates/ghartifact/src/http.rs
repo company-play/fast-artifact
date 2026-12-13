@@ -35,20 +35,14 @@ pub struct Retry {
 
 impl Default for Retry {
     fn default() -> Self {
-        Self {
-            tries: 4,
-            delay: Duration::from_secs(4),
-            max_delay: Duration::from_secs(120),
-        }
+        Self { tries: 4, delay: Duration::from_secs(4), max_delay: Duration::from_secs(120) }
     }
 }
 
 impl Retry {
     /// The wait after the `failed`th failed try, counted from 1.
     pub(crate) fn wait(&self, failed: u32) -> Duration {
-        let steps = 2u32
-            .saturating_pow(failed.saturating_sub(1))
-            .saturating_sub(1);
+        let steps = 2u32.saturating_pow(failed.saturating_sub(1)).saturating_sub(1);
         self.delay.saturating_mul(steps).min(self.max_delay)
     }
 }
@@ -84,11 +78,7 @@ pub(crate) fn with_query(url: &str, extra: &str) -> String {
 pub(crate) fn snippet(response: Response<ureq::Body>) -> String {
     let mut bytes = Vec::new();
     // A body that cannot be read leaves the snippet short; the status already says what failed.
-    let _ = response
-        .into_body()
-        .into_reader()
-        .take(SNIPPET)
-        .read_to_end(&mut bytes);
+    let _ = response.into_body().into_reader().take(SNIPPET).read_to_end(&mut bytes);
     String::from_utf8_lossy(&bytes).into_owned()
 }
 
@@ -116,9 +106,7 @@ pub(crate) fn network_code(error: &ureq::Error) -> Option<&'static str> {
             io::ErrorKind::ConnectionRefused => Some("ECONNREFUSED"),
             io::ErrorKind::ConnectionReset => Some("ECONNRESET"),
             io::ErrorKind::TimedOut => Some("ETIMEDOUT"),
-            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => {
-                Some("EHOSTUNREACH")
-            }
+            io::ErrorKind::HostUnreachable | io::ErrorKind::NetworkUnreachable => Some("EHOSTUNREACH"),
             _ => None,
         },
         _ => None,
@@ -128,9 +116,7 @@ pub(crate) fn network_code(error: &ureq::Error) -> Option<&'static str> {
 /// 64 random bits, from the standard library's per-process random hash keys.
 pub(crate) fn random() -> u64 {
     let mut hasher = RandomState::new().build_hasher();
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .unwrap_or_default();
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default();
     hasher.write_u128(now.as_nanos());
     hasher.finish()
 }
@@ -157,11 +143,7 @@ pub(crate) struct Put<'a> {
 pub(crate) fn put(agent: &Agent, put: &Put<'_>, retry: &Retry) -> Result<(), Error> {
     let mut failed = 0;
     loop {
-        let mut request = if failed == 0 {
-            agent.put(put.url)
-        } else {
-            fresh(agent).put(put.url)
-        };
+        let mut request = if failed == 0 { agent.put(put.url) } else { fresh(agent).put(put.url) };
         for (name, value) in put.headers {
             request = request.header(*name, *value);
         }
@@ -173,22 +155,10 @@ pub(crate) fn put(agent: &Agent, put: &Put<'_>, retry: &Retry) -> Result<(), Err
             }
             Ok(response) => {
                 let status = response.status().as_u16();
-                let error = Error::Status {
-                    action: put.action,
-                    url: scrub(put.url),
-                    status,
-                    body: snippet(response),
-                };
+                let error = Error::Status { action: put.action, url: scrub(put.url), status, body: snippet(response) };
                 (matches!(status, 500 | 503), error)
             }
-            Err(source) => (
-                transient(&source),
-                Error::Transport {
-                    action: put.action,
-                    url: scrub(put.url),
-                    source,
-                },
-            ),
+            Err(source) => (transient(&source), Error::Transport { action: put.action, url: scrub(put.url), source }),
         };
         failed += 1;
         if !again || failed >= retry.tries {

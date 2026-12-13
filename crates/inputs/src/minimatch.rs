@@ -73,15 +73,9 @@ impl Minimatch {
         }
         let pattern = js::trim(pattern);
         if pattern.is_empty() {
-            return Ok(Self {
-                empty: true,
-                parts: Vec::new(),
-            });
+            return Ok(Self { empty: true, parts: Vec::new() });
         }
-        Ok(Self {
-            empty: false,
-            parts: slash_split(pattern).into_iter().map(parse).collect(),
-        })
+        Ok(Self { empty: false, parts: slash_split(pattern).into_iter().map(parse).collect() })
     }
 
     /// Whether the whole of `path` matches.
@@ -109,13 +103,7 @@ fn traversal(part: &str) -> bool {
     part == "." || part == ".."
 }
 
-fn match_plain(
-    file: &[&str],
-    pattern: &[Part],
-    partial: bool,
-    file_at: usize,
-    pattern_at: usize,
-) -> bool {
+fn match_plain(file: &[&str], pattern: &[Part], partial: bool, file_at: usize, pattern_at: usize) -> bool {
     let (mut fi, mut pi) = (file_at, pattern_at);
     while fi < file.len() && pi < pattern.len() {
         if !pattern[pi].hit(file[fi]) {
@@ -135,30 +123,13 @@ fn match_plain(
     }
 }
 
-fn match_globstar(
-    file: &[&str],
-    pattern: &[Part],
-    partial: bool,
-    mut file_at: usize,
-    pattern_at: usize,
-) -> bool {
-    let Some(first) = pattern[pattern_at..]
-        .iter()
-        .position(|part| *part == Part::Globstar)
-        .map(|at| at + pattern_at)
-    else {
+fn match_globstar(file: &[&str], pattern: &[Part], partial: bool, mut file_at: usize, pattern_at: usize) -> bool {
+    let Some(first) = pattern[pattern_at..].iter().position(|part| *part == Part::Globstar).map(|at| at + pattern_at) else {
         return match_plain(file, pattern, partial, file_at, pattern_at);
     };
-    let last = pattern
-        .iter()
-        .rposition(|part| *part == Part::Globstar)
-        .unwrap_or(first);
+    let last = pattern.iter().rposition(|part| *part == Part::Globstar).unwrap_or(first);
     let head = &pattern[pattern_at..first];
-    let body = if partial {
-        &pattern[first + 1..]
-    } else {
-        &pattern[first + 1..last.max(first + 1)]
-    };
+    let body = if partial { &pattern[first + 1..] } else { &pattern[first + 1..last.max(first + 1)] };
     let tail: &[Part] = if partial { &[] } else { &pattern[last + 1..] };
     if !head.is_empty() {
         let from = file_at.min(file.len());
@@ -240,14 +211,7 @@ fn match_sections(
         let end = (file_at + body.len()).min(file.len());
         let hit = file_at <= end && match_plain(&file[..end], body, partial, file_at, 0);
         if hit && depth < MAX_GLOBSTAR_DEPTH {
-            let sub = match_sections(
-                file,
-                sections,
-                file_at + body.len(),
-                section_at + 1,
-                (partial, depth + 1),
-                saw_tail,
-            );
+            let sub = match_sections(file, sections, file_at + body.len(), section_at + 1, (partial, depth + 1), saw_tail);
             if sub != Some(false) {
                 return sub;
             }
@@ -307,11 +271,7 @@ fn build(chars: &[char], sub: bool) -> (Vec<Re>, bool) {
     let mut re_class_start = 0usize;
     for (at, &c) in chars.iter().enumerate() {
         let push = |re: &mut Vec<Re>, in_class: bool, c: char, raw: bool| {
-            re.push(if in_class {
-                Re::Item(c, raw)
-            } else {
-                Re::Lit(c)
-            });
+            re.push(if in_class { Re::Item(c, raw) } else { Re::Lit(c) });
         };
         if escaping && SPECIALS.contains(c) {
             push(&mut re, in_class, c, false);
@@ -322,11 +282,7 @@ fn build(chars: &[char], sub: bool) -> (Vec<Re>, bool) {
             '\\' => escaping = true,
             '?' | '*' | '+' | '@' | '!' => {
                 if in_class {
-                    let c = if c == '!' && at == class_start + 1 {
-                        '^'
-                    } else {
-                        c
-                    };
+                    let c = if c == '!' && at == class_start + 1 { '^' } else { c };
                     re.push(Re::Item(c, true));
                 } else if c == '*' {
                     re.push(Re::Star);
@@ -519,9 +475,7 @@ fn escape_value(rest: &[u16]) -> (Option<u16>, usize) {
     let first = rest[0];
     let hex = |units: &[u16]| -> Option<u16> {
         let text = String::from_utf16(units).ok()?;
-        u16::from_str_radix(&text, 16)
-            .ok()
-            .filter(|_| text.chars().all(|c| c.is_ascii_hexdigit()))
+        u16::from_str_radix(&text, 16).ok().filter(|_| text.chars().all(|c| c.is_ascii_hexdigit()))
     };
     match char::from_u32(u32::from(first)).unwrap_or('\0') {
         'd' | 'D' | 'w' | 'W' | 's' | 'S' => (None, 1),
@@ -531,33 +485,16 @@ fn escape_value(rest: &[u16]) -> (Option<u16>, usize) {
         'v' => (Some(11), 1),
         'f' => (Some(12), 1),
         'r' => (Some(13), 1),
-        'x' => rest
-            .get(1..3)
-            .and_then(hex)
-            .map_or((Some(first), 1), |value| (Some(value), 3)),
-        'u' => rest
-            .get(1..5)
-            .and_then(hex)
-            .map_or((Some(first), 1), |value| (Some(value), 5)),
-        'c' => match rest
-            .get(1)
-            .and_then(|&unit| char::from_u32(u32::from(unit)))
-        {
-            Some(letter) if letter.is_ascii_alphanumeric() || letter == '_' => {
-                (Some(letter as u16 % 32), 2)
-            }
+        'x' => rest.get(1..3).and_then(hex).map_or((Some(first), 1), |value| (Some(value), 3)),
+        'u' => rest.get(1..5).and_then(hex).map_or((Some(first), 1), |value| (Some(value), 5)),
+        'c' => match rest.get(1).and_then(|&unit| char::from_u32(u32::from(unit))) {
+            Some(letter) if letter.is_ascii_alphanumeric() || letter == '_' => (Some(letter as u16 % 32), 2),
             _ => (Some(u16::from(b'\\')), 0),
         },
         '0'..='7' => {
             let longest = if first <= u16::from(b'3') { 3 } else { 2 };
-            let digits = rest
-                .iter()
-                .take(longest)
-                .take_while(|&&unit| (u16::from(b'0')..=u16::from(b'7')).contains(&unit))
-                .count();
-            let value = rest[..digits]
-                .iter()
-                .fold(0u16, |sum, &unit| sum * 8 + (unit - u16::from(b'0')));
+            let digits = rest.iter().take(longest).take_while(|&&unit| (u16::from(b'0')..=u16::from(b'7')).contains(&unit)).count();
+            let value = rest[..digits].iter().fold(0u16, |sum, &unit| sum * 8 + (unit - u16::from(b'0')));
             (Some(value), digits)
         }
         _ => (Some(first), 1),

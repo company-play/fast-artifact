@@ -37,9 +37,7 @@ impl Env for BTreeMap<String, String> {
 
 impl Env for [(&str, &str)] {
     fn var(&self, key: &str) -> Option<String> {
-        self.iter()
-            .find(|(name, _)| *name == key)
-            .map(|(_, value)| (*value).to_owned())
+        self.iter().find(|(name, _)| *name == key).map(|(_, value)| (*value).to_owned())
     }
 }
 
@@ -53,17 +51,11 @@ pub fn input_key(name: &str) -> String {
 /// The runner sets every input the action's `action.yml` declares, filling in its default, so
 /// `default` only matters when the binary runs without the action around it.
 fn raw_input(env: &(impl Env + ?Sized), name: &str, default: &str) -> String {
-    env.var(&input_key(name))
-        .unwrap_or_else(|| default.to_owned())
+    env.var(&input_key(name)).unwrap_or_else(|| default.to_owned())
 }
 
 /// `core.getInput(name, { required })`: trimmed; a required input fails when empty before trimming.
-pub fn get_input(
-    env: &(impl Env + ?Sized),
-    name: &str,
-    default: &str,
-    required: bool,
-) -> Result<String, Error> {
+pub fn get_input(env: &(impl Env + ?Sized), name: &str, default: &str, required: bool) -> Result<String, Error> {
     let value = raw_input(env, name, default);
     if required && value.is_empty() {
         return Err(Error::Required(name.to_owned()));
@@ -72,11 +64,7 @@ pub fn get_input(
 }
 
 /// `core.getBooleanInput(name)`: one of `true`, `True`, `TRUE`, `false`, `False`, `FALSE`.
-pub fn get_boolean_input(
-    env: &(impl Env + ?Sized),
-    name: &str,
-    default: &str,
-) -> Result<bool, Error> {
+pub fn get_boolean_input(env: &(impl Env + ?Sized), name: &str, default: &str) -> Result<bool, Error> {
     match get_input(env, name, default, false)?.as_str() {
         "true" | "True" | "TRUE" => Ok(true),
         "false" | "False" | "FALSE" => Ok(false),
@@ -86,9 +74,7 @@ pub fn get_boolean_input(
 
 /// A message's text with `%`, CR and LF escaped.
 pub fn escape_data(text: &str) -> String {
-    text.replace('%', "%25")
-        .replace('\r', "%0D")
-        .replace('\n', "%0A")
+    text.replace('%', "%25").replace('\r', "%0D").replace('\n', "%0A")
 }
 
 /// A command property's value with `%`, CR, LF, `:` and `,` escaped.
@@ -189,30 +175,17 @@ pub fn failed() -> bool {
 
 /// The exit code the step ends with: 1 once [`set_failed`] was called, else 0.
 pub fn exit_code() -> std::process::ExitCode {
-    if failed() {
-        std::process::ExitCode::FAILURE
-    } else {
-        std::process::ExitCode::SUCCESS
-    }
+    if failed() { std::process::ExitCode::FAILURE } else { std::process::ExitCode::SUCCESS }
 }
 
 /// A fresh `ghadelimiter_<random UUID>`.
 pub fn delimiter() -> Result<String, Error> {
     let mut bytes = [0u8; 16];
-    File::open("/dev/urandom")
-        .and_then(|mut random| random.read_exact(&mut bytes))
-        .map_err(Error::Random)?;
+    File::open("/dev/urandom").and_then(|mut random| random.read_exact(&mut bytes)).map_err(Error::Random)?;
     bytes[6] = (bytes[6] & 0x0f) | 0x40;
     bytes[8] = (bytes[8] & 0x3f) | 0x80;
     let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-    Ok(format!(
-        "ghadelimiter_{}-{}-{}-{}-{}",
-        &hex[..8],
-        &hex[8..12],
-        &hex[12..16],
-        &hex[16..20],
-        &hex[20..]
-    ))
+    Ok(format!("ghadelimiter_{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]))
 }
 
 /// The text appended to the output file for one output, ending in a newline.
@@ -261,16 +234,8 @@ mod tests {
         let env = [("INPUT_PATH", "  dist/ \n"), ("INPUT_BLANK", "   ")];
         assert_eq!(get_input(&env[..], "path", "", true).unwrap(), "dist/");
         assert_eq!(get_input(&env[..], "blank", "", true).unwrap(), "");
-        assert_eq!(
-            get_input(&env[..], "missing", "", true)
-                .unwrap_err()
-                .to_string(),
-            "Input required and not supplied: missing"
-        );
-        assert_eq!(
-            get_input(&env[..], "missing", "artifact", false).unwrap(),
-            "artifact"
-        );
+        assert_eq!(get_input(&env[..], "missing", "", true).unwrap_err().to_string(), "Input required and not supplied: missing");
+        assert_eq!(get_input(&env[..], "missing", "artifact", false).unwrap(), "artifact");
     }
 
     #[test]
@@ -278,9 +243,7 @@ mod tests {
         let env = [("INPUT_A", "True"), ("INPUT_B", "yes"), ("INPUT_C", "")];
         assert!(get_boolean_input(&env[..], "a", "false").unwrap());
         for name in ["b", "c"] {
-            let error = get_boolean_input(&env[..], name, "false")
-                .unwrap_err()
-                .to_string();
+            let error = get_boolean_input(&env[..], name, "false").unwrap_err().to_string();
             assert_eq!(
                 error,
                 format!(
@@ -292,21 +255,11 @@ mod tests {
 
     #[test]
     fn commands_escape_data_and_properties() {
-        assert_eq!(
-            Log::Warning("50% done\r\nnext".into()).line(),
-            "::warning::50%25 done%0D%0Anext"
-        );
+        assert_eq!(Log::Warning("50% done\r\nnext".into()).line(), "::warning::50%25 done%0D%0Anext");
         assert_eq!(Log::Debug("a:b".into()).line(), "::debug::a:b");
         assert_eq!(Log::Failed("bad".into()).line(), "::error::bad");
         assert_eq!(Log::Info("plain %".into()).line(), "plain %");
-        assert_eq!(
-            command(
-                "error",
-                &[("file", "a,b:c"), ("line", ""), ("col", "3")],
-                "m"
-            ),
-            "::error file=a%2Cb%3Ac,col=3::m"
-        );
+        assert_eq!(command("error", &[("file", "a,b:c"), ("line", ""), ("col", "3")], "m"), "::error file=a%2Cb%3Ac,col=3::m");
     }
 
     #[test]
@@ -314,18 +267,9 @@ mod tests {
         let delimiter = delimiter().unwrap();
         assert_eq!(delimiter.len(), "ghadelimiter_".len() + 36);
         assert_eq!(&delimiter[13 + 14..13 + 15], "4");
-        assert_eq!(
-            output_record("artifact-id", "12", "D").unwrap(),
-            "artifact-id<<D\n12\nD\n"
-        );
-        assert!(matches!(
-            output_record("x", "aDb", "D"),
-            Err(Error::DelimiterInValue(_))
-        ));
-        assert!(matches!(
-            output_record("xD", "a", "D"),
-            Err(Error::DelimiterInName(_))
-        ));
+        assert_eq!(output_record("artifact-id", "12", "D").unwrap(), "artifact-id<<D\n12\nD\n");
+        assert!(matches!(output_record("x", "aDb", "D"), Err(Error::DelimiterInValue(_))));
+        assert!(matches!(output_record("xD", "a", "D"), Err(Error::DelimiterInName(_))));
     }
 
     #[test]
@@ -344,10 +288,7 @@ mod tests {
         assert_eq!(lines[2], "/w/out");
         assert_eq!(lines[3], &lines[1]["download-path<<".len()..]);
         let gone = [("GITHUB_OUTPUT", "/nonexistent/output")];
-        assert_eq!(
-            set_output(&gone[..], "a", "b").unwrap_err().to_string(),
-            "Missing file at path: /nonexistent/output"
-        );
+        assert_eq!(set_output(&gone[..], "a", "b").unwrap_err().to_string(), "Missing file at path: /nonexistent/output");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

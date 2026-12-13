@@ -242,7 +242,11 @@ fn write<W: Write>(entries: &[Entry], done: &Receiver<(u64, Done)>, slots: &Rece
                         sums = Sums { crc: 0, compressed: 0, size: 0 };
                     }
                     zip.data(&data)?;
-                    sums = Sums { crc: crc32_join(sums.crc, crc, raw), compressed: sums.compressed + data.len() as u64, size: sums.size + raw };
+                    sums = Sums {
+                        crc: crc32_join(sums.crc, crc, raw),
+                        compressed: sums.compressed + data.len() as u64,
+                        size: sums.size + raw,
+                    };
                     raw_total += raw;
                     if stored {
                         stored_total += raw;

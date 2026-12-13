@@ -52,12 +52,7 @@ impl NamePattern {
         if pattern.encode_utf16().count() > MAX_PATTERN {
             return Err(Error::PatternTooLong);
         }
-        let mut out = Self {
-            comment: false,
-            empty: false,
-            negate: false,
-            set: Vec::new(),
-        };
+        let mut out = Self { comment: false, empty: false, negate: false, set: Vec::new() };
         if pattern.starts_with('#') {
             out.comment = true;
             return Ok(out);
@@ -77,12 +72,7 @@ impl NamePattern {
         }
         for one in expanded {
             let parts = level_one(slash_split(&one));
-            out.set.push(
-                parts
-                    .iter()
-                    .map(|part| parse(part, pattern))
-                    .collect::<Result<_, _>>()?,
-            );
+            out.set.push(parts.iter().map(|part| parse(part, pattern)).collect::<Result<_, _>>()?);
         }
         Ok(out)
     }
@@ -164,10 +154,7 @@ fn match_one(file: &[&str], pattern: &[Part]) -> bool {
 }
 
 fn unsupported(what: &'static str, pattern: &str) -> Error {
-    Error::Unsupported {
-        what,
-        pattern: pattern.to_owned(),
-    }
+    Error::Unsupported { what, pattern: pattern.to_owned() }
 }
 
 /// One part as minimatch 10's `AST` compiles a part without extglobs.
@@ -198,10 +185,7 @@ fn parse(part: &str, pattern: &str) -> Result<Part, Error> {
             at += 1;
             continue;
         }
-        if !open_bracket
-            && matches!(c, '?' | '*' | '+' | '@' | '!')
-            && chars.get(at + 1) == Some(&'(')
-        {
+        if !open_bracket && matches!(c, '?' | '*' | '+' | '@' | '!') && chars.get(at + 1) == Some(&'(') {
             return Err(unsupported("extglob groups", pattern));
         }
         if c == '[' {
@@ -215,32 +199,20 @@ fn parse(part: &str, pattern: &str) -> Result<Part, Error> {
             }
         }
         match c {
-            '*' => toks.push(if chars.len() == 1 {
-                Tok::StarNonEmpty
-            } else {
-                Tok::Star
-            }),
+            '*' => toks.push(if chars.len() == 1 { Tok::StarNonEmpty } else { Tok::Star }),
             '?' => toks.push(Tok::Any),
             c => segment::push_lit(&mut toks, c),
         }
         at += 1;
     }
-    let first_wild = matches!(
-        toks.first(),
-        Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never)
-    );
+    let first_wild = matches!(toks.first(), Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never));
     let dot = u16::from(b'.');
     let guard = if part == "." || part == ".." {
         None
     } else if toks.first() == Some(&Tok::Lit(dot))
-        && (matches!(
-            toks.get(1),
-            Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never)
-        ) || toks.get(1) == Some(&Tok::Lit(dot))
-            && matches!(
-                toks.get(2),
-                Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never)
-            ))
+        && (matches!(toks.get(1), Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never))
+            || toks.get(1) == Some(&Tok::Lit(dot))
+                && matches!(toks.get(2), Some(Tok::Any | Tok::Star | Tok::StarNonEmpty | Tok::Class(_) | Tok::Never)))
     {
         Some(Tok::NoTraversal)
     } else if first_wild {
@@ -281,12 +253,7 @@ fn parse_class(chars: &[char], start: usize, pattern: &str) -> Result<Option<(To
             at += 1;
             continue;
         }
-        if c == '['
-            && !escaping
-            && POSIX_CLASSES
-                .iter()
-                .any(|class| chars[at..].starts_with(&class.chars().collect::<Vec<_>>()))
-        {
+        if c == '[' && !escaping && POSIX_CLASSES.iter().any(|class| chars[at..].starts_with(&class.chars().collect::<Vec<_>>())) {
             return Err(unsupported("POSIX character classes", pattern));
         }
         escaping = false;
@@ -346,10 +313,7 @@ const ESC_PERIOD: &str = "\0PERIOD\0";
 /// minimatch's `braceExpand`: braces expanded only when a `{` is followed by a `}`.
 fn brace_expand(pattern: &str) -> Result<Vec<String>, Error> {
     let has_braces = pattern.split('{').skip(1).any(|after| {
-        let line = after
-            .split(['\n', '\r', '\u{2028}', '\u{2029}'])
-            .next()
-            .unwrap_or("");
+        let line = after.split(['\n', '\r', '\u{2028}', '\u{2029}']).next().unwrap_or("");
         line.contains('}')
     });
     if !has_braces {
@@ -360,10 +324,7 @@ fn brace_expand(pattern: &str) -> Result<Vec<String>, Error> {
         None => pattern.to_owned(),
     };
     let escaped = escape_braces(&text);
-    Ok(expand(&escaped, true, pattern)?
-        .iter()
-        .map(|one| unescape_braces(one))
-        .collect())
+    Ok(expand(&escaped, true, pattern)?.iter().map(|one| unescape_braces(one)).collect())
 }
 
 /// The stock code's five replacements in turn: `\\`, then `\{`, `\}`, `\,`, and last a
@@ -402,19 +363,13 @@ fn escape_braces(text: &str) -> String {
 }
 
 fn unescape_braces(text: &str) -> String {
-    text.replace(ESC_SLASH, "\\")
-        .replace(ESC_OPEN, "{")
-        .replace(ESC_CLOSE, "}")
-        .replace(ESC_COMMA, ",")
-        .replace(ESC_PERIOD, ".")
+    text.replace(ESC_SLASH, "\\").replace(ESC_OPEN, "{").replace(ESC_CLOSE, "}").replace(ESC_COMMA, ",").replace(ESC_PERIOD, ".")
 }
 
 /// `str.indexOf(c, from)`, -1 when absent.
 fn index_of(text: &str, c: char, from: isize) -> isize {
     let from = usize::try_from(from.max(0)).unwrap_or(0);
-    text.get(from..)
-        .and_then(|rest| rest.find(c))
-        .map_or(-1, |at| isize::try_from(at + from).unwrap_or(-1))
+    text.get(from..).and_then(|rest| rest.find(c)).map_or(-1, |at| isize::try_from(at + from).unwrap_or(-1))
 }
 
 /// balanced-match's `range`: the first balanced `{...}`, as the indexes of its `{` and `}`.
@@ -451,8 +406,7 @@ fn balanced(text: &str) -> Option<(usize, usize)> {
     {
         result = Some((left, right));
     }
-    result
-        .and_then(|(open, close)| Some((usize::try_from(open).ok()?, usize::try_from(close).ok()?)))
+    result.and_then(|(open, close)| Some((usize::try_from(open).ok()?, usize::try_from(close).ok()?)))
 }
 
 fn is_numeric_sequence(body: &str) -> bool {
@@ -471,10 +425,7 @@ fn is_alpha_sequence(body: &str) -> bool {
         let digits = text.strip_prefix('-').unwrap_or(text);
         !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
     };
-    (parts.len() == 2 || parts.len() == 3)
-        && letter(parts[0])
-        && letter(parts[1])
-        && parts.get(2).is_none_or(|part| number(part))
+    (parts.len() == 2 || parts.len() == 3) && letter(parts[0]) && letter(parts[1]) && parts.get(2).is_none_or(|part| number(part))
 }
 
 /// `parseCommaParts`: split at commas outside nested braces.
@@ -513,9 +464,7 @@ fn sequence(parts: &[&str], alpha: bool, pattern: &str) -> Result<Vec<String>, E
     };
     let (x, y) = (numeric(parts[0]), numeric(parts[1]));
     let width = parts[0].len().max(parts[1].len());
-    let mut step = parts
-        .get(2)
-        .map_or(1, |text| text.parse::<i64>().unwrap_or(0).abs());
+    let mut step = parts.get(2).map_or(1, |text| text.parse::<i64>().unwrap_or(0).abs());
     if step == 0 {
         return Err(unsupported("a brace sequence with a step of 0", pattern));
     }
@@ -541,11 +490,7 @@ fn sequence(parts: &[&str], alpha: bool, pattern: &str) -> Result<Vec<String>, E
             let mut item = at.to_string();
             if padded && item.len() < width {
                 let zeros = "0".repeat(width - item.len());
-                item = if at < 0 {
-                    format!("-{zeros}{}", &item[1..])
-                } else {
-                    format!("{zeros}{item}")
-                };
+                item = if at < 0 { format!("-{zeros}{}", &item[1..]) } else { format!("{zeros}{item}") };
             }
             item
         };
@@ -560,11 +505,7 @@ fn expand(text: &str, top: bool, pattern: &str) -> Result<Vec<String>, Error> {
         return Ok(vec![text.to_owned()]);
     };
     let (pre, body, post_text) = (&text[..start], &text[start + 1..end], &text[end + 1..]);
-    let post = if post_text.is_empty() {
-        vec![String::new()]
-    } else {
-        expand(post_text, false, pattern)?
-    };
+    let post = if post_text.is_empty() { vec![String::new()] } else { expand(post_text, false, pattern)? };
     let mut out = Vec::new();
     if pre.ends_with('$') {
         for one in post.iter().take(EXPANSION_MAX) {
@@ -580,17 +521,10 @@ fn expand(text: &str, top: bool, pattern: &str) -> Result<Vec<String>, Error> {
         let later = post_text.char_indices().any(|(at, c)| {
             c == ','
                 && !post_text[at + 1..].starts_with(',')
-                && post_text[at + 1..]
-                    .split(['\n', '\r', '\u{2028}', '\u{2029}'])
-                    .next()
-                    .is_some_and(|line| line.contains('}'))
+                && post_text[at + 1..].split(['\n', '\r', '\u{2028}', '\u{2029}']).next().is_some_and(|line| line.contains('}'))
         });
         if later {
-            return expand(
-                &format!("{pre}{{{body}{ESC_CLOSE}{post_text}"),
-                true,
-                pattern,
-            );
+            return expand(&format!("{pre}{{{body}{ESC_CLOSE}{post_text}"), true, pattern);
         }
         return Ok(vec![text.to_owned()]);
     }
@@ -600,15 +534,9 @@ fn expand(text: &str, top: bool, pattern: &str) -> Result<Vec<String>, Error> {
     } else {
         let parts = comma_parts(body);
         if parts.len() == 1 {
-            let inner: Vec<String> = expand(&parts[0], false, pattern)?
-                .into_iter()
-                .map(|one| format!("{{{one}}}"))
-                .collect();
+            let inner: Vec<String> = expand(&parts[0], false, pattern)?.into_iter().map(|one| format!("{{{one}}}")).collect();
             if inner.len() == 1 {
-                return Ok(post
-                    .iter()
-                    .map(|one| format!("{pre}{}{one}", inner[0]))
-                    .collect());
+                return Ok(post.iter().map(|one| format!("{pre}{}{one}", inner[0])).collect());
             }
             let mut items = Vec::new();
             for one in inner {
@@ -693,13 +621,7 @@ mod tests {
 
     #[test]
     fn unsupported_syntax_fails() {
-        assert!(matches!(
-            NamePattern::new("@(a|b)"),
-            Err(Error::Unsupported { .. })
-        ));
-        assert!(matches!(
-            NamePattern::new("[[:alpha:]]"),
-            Err(Error::Unsupported { .. })
-        ));
+        assert!(matches!(NamePattern::new("@(a|b)"), Err(Error::Unsupported { .. })));
+        assert!(matches!(NamePattern::new("[[:alpha:]]"), Err(Error::Unsupported { .. })));
     }
 }

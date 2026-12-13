@@ -73,8 +73,7 @@ impl UploadInputs {
         let name = workflow::get_input(env, "name", "artifact", false)?;
         let path = workflow::get_input(env, "path", "", true)?;
         let overwrite = workflow::get_boolean_input(env, "overwrite", "false")?;
-        let include_hidden_files =
-            workflow::get_boolean_input(env, "include-hidden-files", "false")?;
+        let include_hidden_files = workflow::get_boolean_input(env, "include-hidden-files", "false")?;
         let archive = workflow::get_boolean_input(env, "archive", "true")?;
         let mut failures = Vec::new();
         let behaviour = workflow::get_input(env, "if-no-files-found", "warn", false)?;
@@ -111,17 +110,7 @@ impl UploadInputs {
                 None => failures.push("Invalid compression-level".to_owned()),
             }
         }
-        Ok(Self {
-            name,
-            path,
-            if_no_files_found,
-            retention_days,
-            compression_level,
-            overwrite,
-            include_hidden_files,
-            archive,
-            failures,
-        })
+        Ok(Self { name, path, if_no_files_found, retention_days, compression_level, overwrite, include_hidden_files, archive, failures })
     }
 
     /// The level the stock zip writer compresses at: 0 stores, -1 is zlib's default (6), and a
@@ -129,10 +118,7 @@ impl UploadInputs {
     pub fn zlib_level(&self) -> Result<u8, Error> {
         match self.compression_level {
             None | Some(-1) => Ok(6),
-            Some(level) => u8::try_from(level)
-                .ok()
-                .filter(|level| *level <= 9)
-                .ok_or(Error::LevelOutOfRange(level)),
+            Some(level) => u8::try_from(level).ok().filter(|level| *level <= 9).ok_or(Error::LevelOutOfRange(level)),
         }
     }
 }
@@ -141,10 +127,7 @@ impl UploadInputs {
 pub fn search_outcome(inputs: &UploadInputs, result: &SearchResult) -> (Vec<Log>, bool) {
     let count = result.files_to_upload.len();
     if count == 0 {
-        let text = format!(
-            "No files were found with the provided path: {}. No artifacts will be uploaded.",
-            inputs.path
-        );
+        let text = format!("No files were found with the provided path: {}. No artifacts will be uploaded.", inputs.path);
         let line = match inputs.if_no_files_found {
             Some(IfNoFilesFound::Warn) => Some(Log::Warning(text)),
             Some(IfNoFilesFound::Error) => Some(Log::Failed(text)),
@@ -155,13 +138,8 @@ pub fn search_outcome(inputs: &UploadInputs, result: &SearchResult) -> (Vec<Log>
     }
     let plural = if count == 1 { "" } else { "s" };
     let mut log = vec![
-        Log::Info(format!(
-            "With the provided path, there will be {count} file{plural} uploaded"
-        )),
-        Log::Debug(format!(
-            "Root artifact directory is {}",
-            result.root_directory
-        )),
+        Log::Info(format!("With the provided path, there will be {count} file{plural} uploaded")),
+        Log::Debug(format!("Root artifact directory is {}", result.root_directory)),
     ];
     if !inputs.archive && count > 1 {
         log.push(Log::Failed(format!(
@@ -182,33 +160,18 @@ pub fn artifact_name(inputs: &UploadInputs, result: &SearchResult) -> String {
 
 /// The name of the uploaded blob, as the `Uploading artifact: ...` line gives it.
 pub fn artifact_file_name(inputs: &UploadInputs, result: &SearchResult) -> String {
-    if inputs.archive {
-        format!("{}.zip", inputs.name)
-    } else {
-        artifact_name(inputs, result)
-    }
+    if inputs.archive { format!("{}.zip", inputs.name) } else { artifact_name(inputs, result) }
 }
 
 /// The `artifact-url` output: `{server}/{owner}/{repo}/actions/runs/{run id}/artifacts/{id}`.
 pub fn artifact_url(env: &(impl Env + ?Sized), id: i64) -> Result<String, Error> {
-    let server = env
-        .var("GITHUB_SERVER_URL")
-        .unwrap_or_else(|| "https://github.com".to_owned());
-    let repository = env
-        .var("GITHUB_REPOSITORY")
-        .filter(|repository| !repository.is_empty())
-        .ok_or(Error::NoRepository)?;
+    let server = env.var("GITHUB_SERVER_URL").unwrap_or_else(|| "https://github.com".to_owned());
+    let repository = env.var("GITHUB_REPOSITORY").filter(|repository| !repository.is_empty()).ok_or(Error::NoRepository)?;
     let mut parts = repository.split('/');
     let owner = parts.next().unwrap_or_default();
     let repo = parts.next().unwrap_or("undefined");
-    let run = js::number_to_string(js::parse_int(
-        &env.var("GITHUB_RUN_ID")
-            .unwrap_or_else(|| "undefined".to_owned()),
-        Some(10),
-    ));
-    Ok(format!(
-        "{server}/{owner}/{repo}/actions/runs/{run}/artifacts/{id}"
-    ))
+    let run = js::number_to_string(js::parse_int(&env.var("GITHUB_RUN_ID").unwrap_or_else(|| "undefined".to_owned()), Some(10)));
+    Ok(format!("{server}/{owner}/{repo}/actions/runs/{run}/artifacts/{id}"))
 }
 
 #[cfg(test)]
@@ -224,10 +187,7 @@ mod tests {
         let inputs = read(&[("INPUT_PATH", "dist")]).unwrap();
         assert_eq!(inputs.name, "artifact");
         assert_eq!(inputs.if_no_files_found, Some(IfNoFilesFound::Warn));
-        assert_eq!(
-            (inputs.retention_days, inputs.compression_level),
-            (None, Some(6))
-        );
+        assert_eq!((inputs.retention_days, inputs.compression_level), (None, Some(6)));
         assert!(!inputs.overwrite && !inputs.include_hidden_files && inputs.archive);
         assert!(inputs.failures.is_empty());
     }
@@ -236,23 +196,14 @@ mod tests {
     fn path_is_required_and_read_before_the_booleans() {
         let error = read(&[("INPUT_PATH", ""), ("INPUT_OVERWRITE", "yes")]).unwrap_err();
         assert_eq!(error.to_string(), "Input required and not supplied: path");
-        let error = read(&[
-            ("INPUT_PATH", "x"),
-            ("INPUT_OVERWRITE", "yes"),
-            ("INPUT_ARCHIVE", "no"),
-        ])
-        .unwrap_err();
+        let error = read(&[("INPUT_PATH", "x"), ("INPUT_OVERWRITE", "yes"), ("INPUT_ARCHIVE", "no")]).unwrap_err();
         assert!(matches!(error, Error::NotBoolean(name) if name == "overwrite"));
     }
 
     #[test]
     fn bad_soft_inputs_fail_the_step_but_carry_on() {
-        let env = [
-            ("INPUT_PATH", "x"),
-            ("INPUT_IF-NO-FILES-FOUND", "fail"),
-            ("INPUT_RETENTION-DAYS", "soon"),
-            ("INPUT_COMPRESSION-LEVEL", "12"),
-        ];
+        let env =
+            [("INPUT_PATH", "x"), ("INPUT_IF-NO-FILES-FOUND", "fail"), ("INPUT_RETENTION-DAYS", "soon"), ("INPUT_COMPRESSION-LEVEL", "12")];
         let inputs = read(&env).unwrap();
         assert_eq!(inputs.if_no_files_found, None);
         assert_eq!(inputs.retention_days, None);
@@ -269,39 +220,18 @@ mod tests {
             inputs.zlib_level().unwrap_err().to_string(),
             "The value of \"options.level\" is out of range. It must be >= -1 and <= 9. Received 12"
         );
-        let inputs = read(&[
-            ("INPUT_PATH", "x"),
-            ("INPUT_COMPRESSION-LEVEL", "fast"),
-            ("INPUT_IF-NO-FILES-FOUND", "toString"),
-        ])
-        .unwrap();
+        let inputs = read(&[("INPUT_PATH", "x"), ("INPUT_COMPRESSION-LEVEL", "fast"), ("INPUT_IF-NO-FILES-FOUND", "toString")]).unwrap();
         assert_eq!(inputs.failures, ["Invalid compression-level"]);
         assert_eq!(inputs.zlib_level().unwrap(), 6);
     }
 
     #[test]
     fn numbers_are_read_as_parse_int_reads_them() {
-        let inputs = read(&[
-            ("INPUT_PATH", "x"),
-            ("INPUT_RETENTION-DAYS", "7 days"),
-            ("INPUT_COMPRESSION-LEVEL", "0x9"),
-        ])
-        .unwrap();
-        assert_eq!(
-            (inputs.retention_days, inputs.compression_level),
-            (Some(7), Some(9))
-        );
-        let inputs = read(&[
-            ("INPUT_PATH", "x"),
-            ("INPUT_RETENTION-DAYS", "0"),
-            ("INPUT_COMPRESSION-LEVEL", "-1"),
-        ])
-        .unwrap();
+        let inputs = read(&[("INPUT_PATH", "x"), ("INPUT_RETENTION-DAYS", "7 days"), ("INPUT_COMPRESSION-LEVEL", "0x9")]).unwrap();
+        assert_eq!((inputs.retention_days, inputs.compression_level), (Some(7), Some(9)));
+        let inputs = read(&[("INPUT_PATH", "x"), ("INPUT_RETENTION-DAYS", "0"), ("INPUT_COMPRESSION-LEVEL", "-1")]).unwrap();
         assert_eq!(inputs.retention_days, None);
-        assert_eq!(
-            inputs.failures,
-            ["Invalid compression-level. Valid values are 0-9"]
-        );
+        assert_eq!(inputs.failures, ["Invalid compression-level. Valid values are 0-9"]);
         assert_eq!(inputs.zlib_level().unwrap(), 6);
     }
 
@@ -316,23 +246,12 @@ mod tests {
     #[test]
     fn finding_nothing_follows_if_no_files_found() {
         let mut inputs = read(&[("INPUT_PATH", "out/")]).unwrap();
-        let text =
-            "No files were found with the provided path: out/. No artifacts will be uploaded."
-                .to_owned();
-        assert_eq!(
-            search_outcome(&inputs, &result(&[])),
-            (vec![Log::Warning(text.clone())], false)
-        );
+        let text = "No files were found with the provided path: out/. No artifacts will be uploaded.".to_owned();
+        assert_eq!(search_outcome(&inputs, &result(&[])), (vec![Log::Warning(text.clone())], false));
         inputs.if_no_files_found = Some(IfNoFilesFound::Error);
-        assert_eq!(
-            search_outcome(&inputs, &result(&[])),
-            (vec![Log::Failed(text.clone())], false)
-        );
+        assert_eq!(search_outcome(&inputs, &result(&[])), (vec![Log::Failed(text.clone())], false));
         inputs.if_no_files_found = Some(IfNoFilesFound::Ignore);
-        assert_eq!(
-            search_outcome(&inputs, &result(&[])),
-            (vec![Log::Info(text)], false)
-        );
+        assert_eq!(search_outcome(&inputs, &result(&[])), (vec![Log::Info(text)], false));
         inputs.if_no_files_found = None;
         assert_eq!(search_outcome(&inputs, &result(&[])), (vec![], false));
     }
@@ -342,53 +261,28 @@ mod tests {
         let mut inputs = read(&[("INPUT_PATH", "x")]).unwrap();
         let (log, upload) = search_outcome(&inputs, &result(&["/w/a"]));
         assert!(upload);
-        assert_eq!(
-            log[0],
-            Log::Info("With the provided path, there will be 1 file uploaded".to_owned())
-        );
-        assert_eq!(
-            log[1],
-            Log::Debug("Root artifact directory is /w".to_owned())
-        );
+        assert_eq!(log[0], Log::Info("With the provided path, there will be 1 file uploaded".to_owned()));
+        assert_eq!(log[1], Log::Debug("Root artifact directory is /w".to_owned()));
         inputs.archive = false;
         let (log, upload) = search_outcome(&inputs, &result(&["/w/a", "/w/b"]));
         assert!(!upload);
+        assert_eq!(log[0], Log::Info("With the provided path, there will be 2 files uploaded".to_owned()));
         assert_eq!(
-            log[0],
-            Log::Info("With the provided path, there will be 2 files uploaded".to_owned())
+            log[2],
+            Log::Failed("When 'archive' is set to false, only a single file can be uploaded. Found 2 files to upload.".to_owned())
         );
-        assert_eq!(log[2], Log::Failed("When 'archive' is set to false, only a single file can be uploaded. Found 2 files to upload.".to_owned()));
-        assert_eq!(
-            artifact_name(&inputs, &result(&["/w/report.html"])),
-            "report.html"
-        );
-        assert_eq!(
-            artifact_file_name(&inputs, &result(&["/w/report.html"])),
-            "report.html"
-        );
+        assert_eq!(artifact_name(&inputs, &result(&["/w/report.html"])), "report.html");
+        assert_eq!(artifact_file_name(&inputs, &result(&["/w/report.html"])), "report.html");
         inputs.archive = true;
-        assert_eq!(
-            artifact_file_name(&inputs, &result(&["/w/report.html"])),
-            "artifact.zip"
-        );
+        assert_eq!(artifact_file_name(&inputs, &result(&["/w/report.html"])), "artifact.zip");
     }
 
     #[test]
     fn the_artifact_url_is_built_from_the_run() {
-        let env = [
-            ("GITHUB_SERVER_URL", "https://github.com"),
-            ("GITHUB_REPOSITORY", "o/r"),
-            ("GITHUB_RUN_ID", "123"),
-        ];
-        assert_eq!(
-            artifact_url(&env[..], 9).unwrap(),
-            "https://github.com/o/r/actions/runs/123/artifacts/9"
-        );
+        let env = [("GITHUB_SERVER_URL", "https://github.com"), ("GITHUB_REPOSITORY", "o/r"), ("GITHUB_RUN_ID", "123")];
+        assert_eq!(artifact_url(&env[..], 9).unwrap(), "https://github.com/o/r/actions/runs/123/artifacts/9");
         let env = [("GITHUB_REPOSITORY", "solo")];
-        assert_eq!(
-            artifact_url(&env[..], 9).unwrap(),
-            "https://github.com/solo/undefined/actions/runs/NaN/artifacts/9"
-        );
+        assert_eq!(artifact_url(&env[..], 9).unwrap(), "https://github.com/solo/undefined/actions/runs/NaN/artifacts/9");
         assert!(matches!(artifact_url(&[][..], 9), Err(Error::NoRepository)));
     }
 }
