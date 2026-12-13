@@ -6,6 +6,24 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 
+[lib]
+name = "fast_artifact"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fast-artifact"
+path = "src/main.rs"
+
 [dependencies]
+ghartifact = { path = "../ghartifact" }
+inputs = { path = "../inputs" }
 pack = { path = "../pack" }
+unpack = { path = "../unpack" }
 zipfmt = { path = "../zipfmt" }
+thiserror.workspace = true
+
+[dev-dependencies]
+fake-github = { path = "../fake-github" }
+base64.workspace = true
+serde_json.workspace = true
+sha2.workspace = true

@@ -208,7 +208,15 @@ dependencies = [
 name = "fast-artifact"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
+ "fake-github",
+ "ghartifact",
+ "inputs",
  "pack",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "unpack",
  "zipfmt",
 ]
 
