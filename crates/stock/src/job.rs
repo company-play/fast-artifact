@@ -161,6 +161,17 @@ impl Job {
         let out = self.command(action, inputs, &output)?.output().map_err(Error::Node)?;
         Ran::read(&action.entry, &out, &output)
     }
+
+    /// Runs `program` with its arguments in place of `node <entry>`, with the variables the
+    /// step of `action` gets on `inputs`, and waits for it: a program that does what the action
+    /// does, run as its step.
+    pub fn run_program(&self, action: &Action, (program, args): (&Path, &[&str]), inputs: &[(&str, &str)]) -> Result<Ran, Error> {
+        let output = self.output_file()?;
+        let mut command = Command::new(program);
+        command.args(args).current_dir(&self.workspace).env_clear().envs(self.env(action, inputs, &output)?);
+        let out = command.output().map_err(|source| Error::Program { program: program.to_path_buf(), source })?;
+        Ran::read(program, &out, &output)
+    }
 }
 
 /// How a step ended and what it wrote.
@@ -256,7 +267,11 @@ mod tests {
             dir: PathBuf::from("/a"),
             entry: PathBuf::from("/a/dist/index.js"),
             using: "node24".to_owned(),
-            inputs: inputs.iter().map(|(name, default)| Input { name: (*name).to_owned(), default: default.map(str::to_owned) }).collect(),
+            inputs: inputs
+                .iter()
+                .map(|(name, default)| Input { name: (*name).to_owned(), default: default.map(str::to_owned), required: false })
+                .collect(),
+            outputs: Vec::new(),
         }
     }
 

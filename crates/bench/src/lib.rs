@@ -52,8 +52,8 @@ pub enum Error {
     /// Packing failed.
     #[error(transparent)]
     Pack(#[from] pack::Error),
-    /// A results file could not be read or written.
-    #[error("the results file {path} is not readable")]
+    /// A JSON file, results or a release's manifest, could not be read or written.
+    #[error("the JSON file {path} could not be read or written")]
     Json {
         /// The file.
         path: PathBuf,
@@ -89,6 +89,14 @@ pub enum Error {
     /// A command line the program does not take.
     #[error("{0}")]
     Usage(String),
+    /// An action's `action.yml` is not in the shape a release's action is made from.
+    #[error("{path}: {what}")]
+    ActionFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        what: String,
+    },
 }
 
 /// An [`Error::Io`] maker for `map_err`.

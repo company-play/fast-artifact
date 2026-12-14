@@ -1,11 +1,17 @@
 //! The download action's `pattern` input: minimatch 10.1 with its default options, matched
-//! against artifact names.
+//! against artifact names; or minimatch 9, which download v4.1 to v7 use and which differs only
+//! in its brace expansion: there a `\` turns into a `.` only before a `.`, where minimatch 10.1
+//! turns a `\` before any character into a `.`.
 //!
 //! Covered: a leading `#` (a comment, matching nothing), leading `!`s (each one flips),
 //! `{a,b}` and `{1..3}` braces, `*`, `?`, `[...]` sets with `!` or `^`, `\` escapes, `**` and
 //! `/` parts. Names starting with `.` match only a pattern part that starts with `.`.
 //! Extglobs (`@(a|b)` and kin) and POSIX classes (`[[:alpha:]]`) fail with an error rather than
-//! match differently.
+//! match differently. Braces stop expanding at 100,000 patterns, where the stock code goes on;
+//! [`NamePattern::capped`] says when that happened.
+
+use std::cell::Cell;
+use std::collections::HashSet;
 
 use crate::Error;
 use crate::minimatch::{MAX_PATTERN, slash_split};
@@ -29,7 +35,7 @@ const POSIX_CLASSES: [&str; 14] = [
     "[:xdigit:]",
 ];
 /// How many patterns braces may expand to, as in brace-expansion.
-const EXPANSION_MAX: usize = 100_000;
+pub(crate) const EXPANSION_MAX: usize = 100_000;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Part {
@@ -43,16 +49,18 @@ pub(crate) struct NamePattern {
     comment: bool,
     empty: bool,
     negate: bool,
+    capped: bool,
     set: Vec<Vec<Part>>,
 }
 
 impl NamePattern {
-    /// Compiles `pattern`.
-    pub(crate) fn new(pattern: &str) -> Result<Self, Error> {
+    /// Compiles `pattern`; with `any_escape` a `\` before any character in a braced pattern
+    /// turns into a `.`, as in minimatch 10.1, else only before a `.`, as in minimatch 9.
+    pub(crate) fn new(pattern: &str, any_escape: bool) -> Result<Self, Error> {
         if pattern.encode_utf16().count() > MAX_PATTERN {
             return Err(Error::PatternTooLong);
         }
-        let mut out = Self { comment: false, empty: false, negate: false, set: Vec::new() };
+        let mut out = Self { comment: false, empty: false, negate: false, capped: false, set: Vec::new() };
         if pattern.starts_with('#') {
             out.comment = true;
             return Ok(out);
@@ -65,8 +73,12 @@ impl NamePattern {
         out.negate = bangs % 2 == 1;
         let body = &pattern[bangs..];
         let mut expanded: Vec<String> = Vec::new();
-        for one in brace_expand(body)? {
-            if !expanded.contains(&one) {
+        let mut seen = HashSet::new();
+        let expander = Expander { pattern: body, any_escape, capped: Cell::new(false) };
+        let patterns = expander.brace_expand()?;
+        out.capped = expander.capped.get();
+        for one in patterns {
+            if seen.insert(one.clone()) {
                 expanded.push(one);
             }
         }
@@ -75,6 +87,12 @@ impl NamePattern {
             out.set.push(parts.iter().map(|part| parse(part, pattern)).collect::<Result<_, _>>()?);
         }
         Ok(out)
+    }
+
+    /// Whether brace expansion stopped at its most patterns, so names past them do not match
+    /// where the stock code's would.
+    pub(crate) fn capped(&self) -> bool {
+        self.capped
     }
 
     /// Whether the artifact `name` matches.
@@ -310,27 +328,41 @@ const ESC_CLOSE: &str = "\0CLOSE\0";
 const ESC_COMMA: &str = "\0COMMA\0";
 const ESC_PERIOD: &str = "\0PERIOD\0";
 
-/// minimatch's `braceExpand`: braces expanded only when a `{` is followed by a `}`.
-fn brace_expand(pattern: &str) -> Result<Vec<String>, Error> {
-    let has_braces = pattern.split('{').skip(1).any(|after| {
-        let line = after.split(['\n', '\r', '\u{2028}', '\u{2029}']).next().unwrap_or("");
-        line.contains('}')
-    });
-    if !has_braces {
-        return Ok(vec![pattern.to_owned()]);
-    }
-    let text = match pattern.strip_prefix("{}") {
-        Some(rest) => format!("\\{{\\}}{rest}"),
-        None => pattern.to_owned(),
-    };
-    let escaped = escape_braces(&text);
-    Ok(expand(&escaped, true, pattern)?.iter().map(|one| unescape_braces(one)).collect())
+/// Brace expansion of one pattern, as the stock download's brace expansion package does it.
+struct Expander<'a> {
+    /// The pattern, for errors.
+    pattern: &'a str,
+    /// Whether a `\` before any character turns into a `.` (minimatch 10.1), not only before
+    /// a `.` (minimatch 9).
+    any_escape: bool,
+    /// Set when an expansion stopped at [`EXPANSION_MAX`].
+    capped: Cell<bool>,
 }
 
-/// The stock code's five replacements in turn: `\\`, then `\{`, `\}`, `\,`, and last a
-/// backslash before any other character, which its expression meant for `\.` alone and so
-/// turns into a `.`.
-fn escape_braces(text: &str) -> String {
+impl Expander<'_> {
+    /// minimatch's `braceExpand`: braces expanded only when a `{` is followed by a `}`.
+    fn brace_expand(&self) -> Result<Vec<String>, Error> {
+        let pattern = self.pattern;
+        let has_braces = pattern.split('{').skip(1).any(|after| {
+            let line = after.split(['\n', '\r', '\u{2028}', '\u{2029}']).next().unwrap_or("");
+            line.contains('}')
+        });
+        if !has_braces {
+            return Ok(vec![pattern.to_owned()]);
+        }
+        let text = match pattern.strip_prefix("{}") {
+            Some(rest) => format!("\\{{\\}}{rest}"),
+            None => pattern.to_owned(),
+        };
+        let escaped = escape_braces(&text, self.any_escape);
+        Ok(self.expand(&escaped, true)?.iter().map(|one| unescape_braces(one)).collect())
+    }
+}
+
+/// The stock code's five replacements in turn: `\\`, then `\{`, `\}`, `\,`, and last `\.`;
+/// with `any_escape` that last one takes a backslash before any other character, as minimatch
+/// 10.1's expression does where it meant `\.` alone, and so turns it into a `.`.
+fn escape_braces(text: &str, any_escape: bool) -> String {
     let mut pending = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
@@ -345,6 +377,9 @@ fn escape_braces(text: &str) -> String {
     for (from, marker) in [('{', ESC_OPEN), ('}', ESC_CLOSE), (',', ESC_COMMA)] {
         out = pending.replace(&format!("\\{from}"), marker);
         pending = out.clone();
+    }
+    if !any_escape {
+        return pending.replace("\\.", ESC_PERIOD);
     }
     out.clear();
     let mut chars = pending.chars().peekable();
@@ -454,115 +489,126 @@ fn comma_parts(text: &str) -> Vec<String> {
     parts
 }
 
-fn sequence(parts: &[&str], alpha: bool, pattern: &str) -> Result<Vec<String>, Error> {
-    let numeric = |text: &str| -> i64 {
-        if alpha && !text.starts_with('-') && !text.bytes().all(|b| b.is_ascii_digit()) {
-            text.chars().next().map_or(0, |c| i64::from(u32::from(c)))
-        } else {
-            text.parse().unwrap_or(0)
-        }
-    };
-    let (x, y) = (numeric(parts[0]), numeric(parts[1]));
-    let width = parts[0].len().max(parts[1].len());
-    let mut step = parts.get(2).map_or(1, |text| text.parse::<i64>().unwrap_or(0).abs());
-    if step == 0 {
-        return Err(unsupported("a brace sequence with a step of 0", pattern));
-    }
-    if y < x {
-        step = -step;
-    }
-    let padded = parts.iter().any(|part| {
-        let digits = part.strip_prefix('-').unwrap_or(part);
-        digits.len() > 1 && digits.starts_with('0') && digits.as_bytes()[1].is_ascii_digit()
-    });
-    let mut out = Vec::new();
-    let mut at = x;
-    while if step > 0 { at <= y } else { at >= y } {
-        if out.len() >= EXPANSION_MAX {
-            break;
-        }
-        let item = if alpha {
-            match char::from_u32(u32::try_from(at).unwrap_or(0)) {
-                Some('\\') | None => String::new(),
-                Some(c) => c.to_string(),
+impl Expander<'_> {
+    /// The items of a sequence `{x..y}` or `{x..y..step}`.
+    fn sequence(&self, parts: &[&str], alpha: bool) -> Result<Vec<String>, Error> {
+        let pattern = self.pattern;
+        let numeric = |text: &str| -> i64 {
+            if alpha && !text.starts_with('-') && !text.bytes().all(|b| b.is_ascii_digit()) {
+                text.chars().next().map_or(0, |c| i64::from(u32::from(c)))
+            } else {
+                text.parse().unwrap_or(0)
             }
-        } else {
-            let mut item = at.to_string();
-            if padded && item.len() < width {
-                let zeros = "0".repeat(width - item.len());
-                item = if at < 0 { format!("-{zeros}{}", &item[1..]) } else { format!("{zeros}{item}") };
-            }
-            item
         };
-        out.push(item);
-        at += step;
-    }
-    Ok(out)
-}
-
-fn expand(text: &str, top: bool, pattern: &str) -> Result<Vec<String>, Error> {
-    let Some((start, end)) = balanced(text) else {
-        return Ok(vec![text.to_owned()]);
-    };
-    let (pre, body, post_text) = (&text[..start], &text[start + 1..end], &text[end + 1..]);
-    let post = if post_text.is_empty() { vec![String::new()] } else { expand(post_text, false, pattern)? };
-    let mut out = Vec::new();
-    if pre.ends_with('$') {
-        for one in post.iter().take(EXPANSION_MAX) {
-            out.push(format!("{pre}{{{body}}}{one}"));
+        let (x, y) = (numeric(parts[0]), numeric(parts[1]));
+        let width = parts[0].len().max(parts[1].len());
+        let mut step = parts.get(2).map_or(1, |text| text.parse::<i64>().unwrap_or(0).abs());
+        if step == 0 {
+            return Err(unsupported("a brace sequence with a step of 0", pattern));
         }
-        return Ok(out);
-    }
-    let numeric = is_numeric_sequence(body);
-    let alpha = is_alpha_sequence(body);
-    let is_sequence = numeric || alpha;
-    if !is_sequence && !body.contains(',') {
-        // `/,(?!,).*\}/`: a comma not followed by a comma, then a `}` on the same line.
-        let later = post_text.char_indices().any(|(at, c)| {
-            c == ','
-                && !post_text[at + 1..].starts_with(',')
-                && post_text[at + 1..].split(['\n', '\r', '\u{2028}', '\u{2029}']).next().is_some_and(|line| line.contains('}'))
+        if y < x {
+            step = -step;
+        }
+        let padded = parts.iter().any(|part| {
+            let digits = part.strip_prefix('-').unwrap_or(part);
+            digits.len() > 1 && digits.starts_with('0') && digits.as_bytes()[1].is_ascii_digit()
         });
-        if later {
-            return expand(&format!("{pre}{{{body}{ESC_CLOSE}{post_text}"), true, pattern);
-        }
-        return Ok(vec![text.to_owned()]);
-    }
-    let items = if is_sequence {
-        let parts: Vec<&str> = body.split("..").collect();
-        sequence(&parts, alpha && !numeric, pattern)?
-    } else {
-        let parts = comma_parts(body);
-        if parts.len() == 1 {
-            let inner: Vec<String> = expand(&parts[0], false, pattern)?.into_iter().map(|one| format!("{{{one}}}")).collect();
-            if inner.len() == 1 {
-                return Ok(post.iter().map(|one| format!("{pre}{}{one}", inner[0])).collect());
-            }
-            let mut items = Vec::new();
-            for one in inner {
-                items.extend(expand(&one, false, pattern)?);
-            }
-            items
-        } else {
-            let mut items = Vec::new();
-            for part in parts {
-                items.extend(expand(&part, false, pattern)?);
-            }
-            items
-        }
-    };
-    for item in &items {
-        for one in &post {
+        let mut out = Vec::new();
+        let mut at = x;
+        while if step > 0 { at <= y } else { at >= y } {
             if out.len() >= EXPANSION_MAX {
+                self.capped.set(true);
                 break;
             }
-            let expansion = format!("{pre}{item}{one}");
-            if !top || is_sequence || !expansion.is_empty() {
-                out.push(expansion);
+            let item = if alpha {
+                match char::from_u32(u32::try_from(at).unwrap_or(0)) {
+                    Some('\\') | None => String::new(),
+                    Some(c) => c.to_string(),
+                }
+            } else {
+                let mut item = at.to_string();
+                if padded && item.len() < width {
+                    let zeros = "0".repeat(width - item.len());
+                    item = if at < 0 { format!("-{zeros}{}", &item[1..]) } else { format!("{zeros}{item}") };
+                }
+                item
+            };
+            out.push(item);
+            at += step;
+        }
+        Ok(out)
+    }
+
+    /// brace-expansion's `expand`.
+    fn expand(&self, text: &str, top: bool) -> Result<Vec<String>, Error> {
+        let Some((start, end)) = balanced(text) else {
+            return Ok(vec![text.to_owned()]);
+        };
+        let (pre, body, post_text) = (&text[..start], &text[start + 1..end], &text[end + 1..]);
+        let post = if post_text.is_empty() { vec![String::new()] } else { self.expand(post_text, false)? };
+        let mut out = Vec::new();
+        if pre.ends_with('$') {
+            for one in &post {
+                if out.len() >= EXPANSION_MAX {
+                    self.capped.set(true);
+                    break;
+                }
+                out.push(format!("{pre}{{{body}}}{one}"));
+            }
+            return Ok(out);
+        }
+        let numeric = is_numeric_sequence(body);
+        let alpha = is_alpha_sequence(body);
+        let is_sequence = numeric || alpha;
+        if !is_sequence && !body.contains(',') {
+            // `/,(?!,).*\}/`: a comma not followed by a comma, then a `}` on the same line.
+            let later = post_text.char_indices().any(|(at, c)| {
+                c == ','
+                    && !post_text[at + 1..].starts_with(',')
+                    && post_text[at + 1..].split(['\n', '\r', '\u{2028}', '\u{2029}']).next().is_some_and(|line| line.contains('}'))
+            });
+            if later {
+                return self.expand(&format!("{pre}{{{body}{ESC_CLOSE}{post_text}"), true);
+            }
+            return Ok(vec![text.to_owned()]);
+        }
+        let items = if is_sequence {
+            let parts: Vec<&str> = body.split("..").collect();
+            self.sequence(&parts, alpha && !numeric)?
+        } else {
+            let parts = comma_parts(body);
+            if parts.len() == 1 {
+                let inner: Vec<String> = self.expand(&parts[0], false)?.into_iter().map(|one| format!("{{{one}}}")).collect();
+                if inner.len() == 1 {
+                    return Ok(post.iter().map(|one| format!("{pre}{}{one}", inner[0])).collect());
+                }
+                let mut items = Vec::new();
+                for one in inner {
+                    items.extend(self.expand(&one, false)?);
+                }
+                items
+            } else {
+                let mut items = Vec::new();
+                for part in parts {
+                    items.extend(self.expand(&part, false)?);
+                }
+                items
+            }
+        };
+        for item in &items {
+            for one in &post {
+                if out.len() >= EXPANSION_MAX {
+                    self.capped.set(true);
+                    break;
+                }
+                let expansion = format!("{pre}{item}{one}");
+                if !top || is_sequence || !expansion.is_empty() {
+                    out.push(expansion);
+                }
             }
         }
+        Ok(out)
     }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -570,7 +616,11 @@ mod tests {
     use super::*;
 
     fn matches(pattern: &str, name: &str) -> bool {
-        NamePattern::new(pattern).unwrap().matches(name)
+        NamePattern::new(pattern, true).unwrap().matches(name)
+    }
+
+    fn brace_expand(pattern: &str) -> Result<Vec<String>, Error> {
+        Expander { pattern, any_escape: true, capped: Cell::new(false) }.brace_expand()
     }
 
     #[test]
@@ -601,6 +651,25 @@ mod tests {
     }
 
     #[test]
+    fn minimatch_9_keeps_an_escape_that_is_not_before_a_period() {
+        let expand = |pattern| Expander { pattern, any_escape: false, capped: Cell::new(false) }.brace_expand().unwrap();
+        assert_eq!(expand("a\\*b{x,y}"), ["a\\*bx", "a\\*by"]);
+        assert_eq!(expand("a\\.b{x,y}"), ["a.bx", "a.by"]);
+        assert!(NamePattern::new("a\\*b{x,y}", false).unwrap().matches("a*bx"));
+        assert!(!NamePattern::new("a\\*b{x,y}", false).unwrap().matches("a.bx"));
+        assert!(NamePattern::new("a\\*b{x,y}", true).unwrap().matches("a.bx"));
+    }
+
+    #[test]
+    fn an_expansion_past_its_most_patterns_is_capped_and_says_so() {
+        let capped = NamePattern::new("v{1..200000}", true).unwrap();
+        assert!(capped.capped());
+        assert!(capped.matches("v100000") && !capped.matches("v100001"));
+        assert!(!NamePattern::new("v{1..99999}", false).unwrap().capped());
+        assert!(NamePattern::new("{a,b}{1..60000}", false).unwrap().capped());
+    }
+
+    #[test]
     fn negation_and_comments() {
         assert!(matches("!build-*", "test-x"));
         assert!(!matches("!build-*", "build-x"));
@@ -621,7 +690,8 @@ mod tests {
 
     #[test]
     fn unsupported_syntax_fails() {
-        assert!(matches!(NamePattern::new("@(a|b)"), Err(Error::Unsupported { .. })));
-        assert!(matches!(NamePattern::new("[[:alpha:]]"), Err(Error::Unsupported { .. })));
+        assert!(matches!(NamePattern::new("@(a|b)", true), Err(Error::Unsupported { .. })));
+        assert!(matches!(NamePattern::new("[[:alpha:]]", false), Err(Error::Unsupported { .. })));
+        assert!(matches!(NamePattern::new("v{1..3..0}", false), Err(Error::Unsupported { .. })));
     }
 }

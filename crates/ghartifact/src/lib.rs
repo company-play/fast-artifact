@@ -17,12 +17,12 @@ mod time;
 mod upload;
 
 pub use blob::{Blob, BlobOptions, Head, Resign};
-pub use http::Retry;
+pub use http::{Retry, STALL_TIMEOUT};
 pub use names::{mime_type, validate_name, validate_path};
-pub use rest::{Rest, RestArtifact, RestConfig, RestRetry, Run};
-pub use service::{Artifact, BackendIds, Config, Filter, Service, TwirpRetry, latest, user_agent};
+pub use rest::{Listing, Rest, RestArtifact, RestConfig, RestRetry, Run};
+pub use service::{Artifact, BackendIds, Config, Filter, Service, TwirpRetry, latest, user_agent, user_agent_of};
 pub use time::{Retention, format_timestamp, parse_timestamp};
-pub use upload::{BlockUpload, Progress, UploadOptions, Uploaded};
+pub use upload::{BlockUpload, Progress, Stopper, UploadOptions, Uploaded};
 
 use std::sync::Arc;
 
@@ -64,11 +64,16 @@ pub enum Failure {
         /// The last attempt's failure.
         last: String,
     },
-    /// The account's artifact storage is full.
+    /// The account's artifact storage is full; clients before 6.0 add that usage is
+    /// `recalculated` every 6 to 12 hours.
     #[error(
-        "Artifact storage quota has been hit. Unable to upload any new artifacts.\nMore info on storage limits: https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions#calculating-minute-and-storage-spending"
+        "Artifact storage quota has been hit. Unable to upload any new artifacts.{}\nMore info on storage limits: https://docs.github.com/en/billing/managing-billing-for-github-actions/about-billing-for-github-actions#calculating-minute-and-storage-spending",
+        if *recalculated { " Usage is recalculated every 6-12 hours." } else { "" }
     )]
-    Usage,
+    Usage {
+        /// Whether the text says usage is recalculated.
+        recalculated: bool,
+    },
     /// The service could not be reached; not retried.
     #[error(
         "Unable to make request: {0}\nIf you are using self-hosted runners, please make sure your runner has access to all GitHub endpoints: https://docs.github.com/en/actions/hosting-your-own-runners/managing-self-hosted-runners/about-self-hosted-runners#communication-between-self-hosted-runners-and-github"
@@ -182,4 +187,8 @@ pub enum Error {
     /// An upload thread could not start or ended in a panic.
     #[error("an upload thread {0}")]
     Thread(&'static str),
+    /// No block of an upload was sent for longer than `ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS` allows,
+    /// in the stock upload's words.
+    #[error("Upload progress stalled.")]
+    Stalled,
 }

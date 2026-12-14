@@ -1,5 +1,6 @@
-//! What a command is given: the environment, the working directory, where its lines go, a clock
-//! and how hard it retries; and what both commands share around them.
+//! What a command is given: the environment, the working directory, where its lines go, a clock,
+//! how hard it retries and the stock release it behaves as; and what both commands share around
+//! them.
 
 use std::io::Write as _;
 use std::sync::Arc;
@@ -8,6 +9,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ghartifact::{Config, Level, RestRetry, Retry, Service, TwirpRetry};
 use inputs::workflow::{self, Env, Log};
+use releases::Behaviour;
 
 use crate::Error;
 
@@ -122,12 +124,30 @@ pub struct Tuning {
     pub rest: RestRetry,
     /// Bytes an upload block holds.
     pub block_size: usize,
+    /// How long any request may go without a byte moving before it is a failed try; for a
+    /// block upload's answer, how long past the time its body took to write before it is raced.
+    pub silence: Duration,
 }
 
 impl Default for Tuning {
-    /// The stock clients' retries, and the stock upload's 8 MiB blocks.
+    /// The newest stock clients' retries, the stock upload's 8 MiB blocks, and the stock blob
+    /// download's stall timeout as every request's silence.
     fn default() -> Self {
-        Self { twirp: TwirpRetry::default(), storage: Retry::default(), rest: RestRetry::default(), block_size: 8 << 20 }
+        Self {
+            twirp: TwirpRetry::default(),
+            storage: Retry::default(),
+            rest: RestRetry::default(),
+            block_size: 8 << 20,
+            silence: ghartifact::STALL_TIMEOUT,
+        }
+    }
+}
+
+impl Tuning {
+    /// The retries of the client `behaviour` follows, and the stock upload's 8 MiB blocks.
+    pub fn of(behaviour: Behaviour) -> Self {
+        let twirp = if behaviour.waits_by_retry_after() { TwirpRetry::default() } else { TwirpRetry::before_retry_after() };
+        Self { twirp, ..Self::default() }
     }
 }
 
@@ -143,11 +163,17 @@ pub struct Context<'a> {
     pub now_ms: fn() -> i64,
     /// Retries and block size.
     pub tuning: Tuning,
+    /// The stock release this command behaves as.
+    pub behaviour: Behaviour,
 }
 
 impl std::fmt::Debug for Context<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Context").field("cwd", &self.cwd).field("tuning", &self.tuning).finish_non_exhaustive()
+        f.debug_struct("Context")
+            .field("cwd", &self.cwd)
+            .field("tuning", &self.tuning)
+            .field("behaviour", &self.behaviour)
+            .finish_non_exhaustive()
     }
 }
 
@@ -167,13 +193,22 @@ impl Context<'_> {
     pub(crate) fn service(&self) -> Result<Arc<Service>, Error> {
         let mut config = Config::from_vars(|key| self.env.var(key))?;
         config.retry = self.tuning.twirp;
+        config.silence = self.tuning.silence;
+        config.user_agent = ghartifact::user_agent_of(&self.behaviour.client().to_string(), self.orchestration_id().as_deref());
+        config.quota_says_recalculated = self.behaviour.quota_says_recalculated();
         config.log = self.lines.log();
         Ok(Arc::new(Service::new(config)))
     }
 
-    /// The `User-Agent` of blob storage and REST requests.
+    /// The `User-Agent` of every request, naming the artifact client followed.
     pub(crate) fn user_agent(&self) -> String {
-        ghartifact::user_agent(self.env.var("ACTIONS_ORCHESTRATION_ID").as_deref().map(str::trim))
+        let client = self.behaviour.client().to_string();
+        ghartifact::user_agent_of(&client, self.orchestration_id().as_deref().map(str::trim))
+    }
+
+    /// `ACTIONS_ORCHESTRATION_ID`, when the client followed names it in its `User-Agent`.
+    fn orchestration_id(&self) -> Option<String> {
+        self.env.var("ACTIONS_ORCHESTRATION_ID").filter(|_| self.behaviour.sends_orchestration_id())
     }
 
     /// The stock client's check before every call: on GitHub Enterprise Server, or with a

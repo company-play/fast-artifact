@@ -18,11 +18,14 @@ path = "src/main.rs"
 ghartifact = { path = "../ghartifact" }
 inputs = { path = "../inputs" }
 pack = { path = "../pack" }
+releases = { path = "../releases" }
 unpack = { path = "../unpack" }
 zipfmt = { path = "../zipfmt" }
 thiserror.workspace = true
 
 [dev-dependencies]
+bench = { path = "../bench" }
 fake-github = { path = "../fake-github" }
 stock = { path = "../stock" }
+serde_json.workspace = true
 sha2.workspace = true

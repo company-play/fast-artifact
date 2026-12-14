@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 use std::thread;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
@@ -21,8 +21,11 @@ const SERVICE: &str = "github.actions.results.api.v1.ArtifactService";
 /// The `@actions/artifact` release whose behaviour this client follows; its user agent leads ours.
 const STOCK_VERSION: &str = "6.3.1";
 
-/// The artifact format version `@actions/artifact` creates.
-const ARTIFACT_VERSION: i32 = 7;
+/// The artifact format version `@actions/artifact` 6.2 and later creates, naming its MIME type.
+const TYPED_ARTIFACT_VERSION: i32 = 7;
+
+/// The artifact format version earlier clients create: a zip, with no MIME type.
+const ZIP_ARTIFACT_VERSION: i32 = 4;
 
 /// Statuses a service call tries again.
 const RETRIED: [u16; 5] = [500, 502, 503, 504, 429];
@@ -60,9 +63,9 @@ impl BackendIds {
 /// How service calls are tried again, as `@actions/artifact` does.
 ///
 /// A call is tried at most `attempts` times. The first wait is `base`; the wait after attempt
-/// `n` (from 0) is random between `base * multiplier^n` and `base * multiplier^(n+1)`. A `429`
-/// with a whole-seconds `Retry-After` waits that long instead. The call fails when the waits
-/// would pass `max_total`.
+/// `n` (from 0) is random between `base * multiplier^n` and `base * multiplier^(n+1)`. With
+/// `retry_after`, a `429` with a whole-seconds `Retry-After` waits that long instead. The call
+/// fails when the waits would pass `max_total`.
 #[derive(Clone, Copy, Debug)]
 pub struct TwirpRetry {
     /// Attempts in all, the first included.
@@ -73,15 +76,32 @@ pub struct TwirpRetry {
     pub multiplier: f64,
     /// The most all waits may add up to.
     pub max_total: Duration,
+    /// Whether a `429`'s `Retry-After` sets the wait.
+    pub retry_after: bool,
 }
 
 impl Default for TwirpRetry {
+    /// `@actions/artifact` 6.3 and later: 8 s first, `Retry-After` read, 120 s in all.
     fn default() -> Self {
-        Self { attempts: 5, base: Duration::from_secs(8), multiplier: 1.5, max_total: Duration::from_secs(120) }
+        Self { attempts: 5, base: Duration::from_secs(8), multiplier: 1.5, max_total: Duration::from_secs(120), retry_after: true }
     }
 }
 
 impl TwirpRetry {
+    /// `@actions/artifact` before 6.3: 3 s first, `Retry-After` not read, no bound on the waits.
+    pub fn before_retry_after() -> Self {
+        Self { attempts: 5, base: Duration::from_secs(3), multiplier: 1.5, max_total: Duration::MAX, retry_after: false }
+    }
+
+    /// The longest the waits of one call can add up to by these rules: every wait at its
+    /// longest, at most `max_total`.
+    pub fn longest_waits(&self) -> Duration {
+        let longest = (1..self.attempts.saturating_sub(1))
+            .map(|attempt| self.base.mul_f64(self.multiplier.powi(i32::try_from(attempt + 1).unwrap_or(i32::MAX))))
+            .fold(self.base, Duration::saturating_add);
+        longest.min(self.max_total)
+    }
+
     /// The wait after attempt `attempt`, counted from 0.
     fn wait(&self, attempt: u32) -> Duration {
         if attempt == 0 {
@@ -107,6 +127,11 @@ pub struct Config {
     pub user_agent: String,
     /// How calls are tried again.
     pub retry: TwirpRetry,
+    /// How long a call may go without a byte moving before it fails, as [`crate::STALL_TIMEOUT`].
+    pub silence: Duration,
+    /// Whether the full-storage failure says usage is recalculated every 6 to 12 hours, as
+    /// clients before 6.0 say.
+    pub quota_says_recalculated: bool,
     /// Where the lines a user sees go, such as a retry's announcement.
     pub log: Log,
 }
@@ -136,7 +161,16 @@ impl Config {
         let results_url = origin(&present("ACTIONS_RESULTS_URL")?)?;
         let ids = BackendIds::from_token(&token)?;
         let user_agent = user_agent(var("ACTIONS_ORCHESTRATION_ID").as_deref());
-        Ok(Self { results_url, token, ids, user_agent, retry: TwirpRetry::default(), log: stderr() })
+        Ok(Self {
+            results_url,
+            token,
+            ids,
+            user_agent,
+            retry: TwirpRetry::default(),
+            silence: http::STALL_TIMEOUT,
+            quota_says_recalculated: false,
+            log: stderr(),
+        })
     }
 }
 
@@ -152,7 +186,12 @@ fn stderr() -> Log {
 /// The `User-Agent` sent: the stock client's, this crate's, and the orchestration id the runner
 /// sets, cleaned as `@actions/http-client` cleans it.
 pub fn user_agent(orchestration_id: Option<&str>) -> String {
-    let mut agent = format!("@actions/artifact-{STOCK_VERSION} fast-artifact/{}", env!("CARGO_PKG_VERSION"));
+    user_agent_of(STOCK_VERSION, orchestration_id)
+}
+
+/// [`user_agent`] naming `@actions/artifact` at `client` (`2.3.2`), the release followed.
+pub fn user_agent_of(client: &str, orchestration_id: Option<&str>) -> String {
+    let mut agent = format!("@actions/artifact-{client} fast-artifact/{}", env!("CARGO_PKG_VERSION"));
     if let Some(id) = orchestration_id.filter(|id| !id.is_empty()) {
         let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '.' | '-') { c } else { '_' }).collect();
         agent.push_str(&format!(" actions_orchestration_id/{clean}"));
@@ -183,8 +222,6 @@ pub enum Filter {
     All,
     /// Those of this name.
     Name(String),
-    /// The one of this id.
-    Id(u64),
 }
 
 /// An artifact the service lists.
@@ -222,7 +259,7 @@ pub struct Service {
 impl Service {
     /// A client calling as `config` says.
     pub fn new(config: Config) -> Self {
-        Self { agent: http::agent(&config.user_agent, 1), config }
+        Self { agent: http::agent(&config.user_agent, 1, config.silence), config }
     }
 
     /// A client for the job the runner's variables name.
@@ -235,14 +272,15 @@ impl Service {
         &self.config.ids
     }
 
-    /// Creates artifact `name` whose content type is `mime_type`, kept until `expires_at` or the
-    /// repository's default; answers the signed URL its bytes go to.
-    pub fn create(&self, name: &str, mime_type: &str, expires_at: Option<SystemTime>) -> Result<String, Error> {
+    /// Creates artifact `name`, kept until `expires_at` or the repository's default; answers the
+    /// signed URL its bytes go to. With a `mime_type` it is a version 7 artifact of that type, as
+    /// `@actions/artifact` 6.2 and later create; without, a version 4 zip, as earlier ones do.
+    pub fn create(&self, name: &str, mime_type: Option<&str>, expires_at: Option<SystemTime>) -> Result<String, Error> {
         let request = CreateRequest {
             ids: self.wire_ids(),
             name,
             expires_at: expires_at.map(format_timestamp),
-            version: ARTIFACT_VERSION,
+            version: if mime_type.is_some() { TYPED_ARTIFACT_VERSION } else { ZIP_ARTIFACT_VERSION },
             mime_type,
         };
         let answer: CreateResponse = self.call("CreateArtifact", &request)?;
@@ -269,14 +307,35 @@ impl Service {
 
     /// The run's artifacts that `filter` picks.
     pub fn list(&self, filter: &Filter) -> Result<Vec<Artifact>, Error> {
-        let (name_filter, id_filter) = match filter {
-            Filter::All => (None, None),
-            Filter::Name(name) => (Some(name.as_str()), None),
-            Filter::Id(id) => (None, Some(id.to_string())),
+        let name_filter = match filter {
+            Filter::All => None,
+            Filter::Name(name) => Some(name.as_str()),
         };
-        let request = ListRequest { ids: self.wire_ids(), name_filter, id_filter };
+        let request = ListRequest { ids: self.wire_ids(), name_filter };
         let answer: ListResponse = self.call("ListArtifacts", &request)?;
         Ok(answer.artifacts.into_iter().map(WireArtifact::into_artifact).collect())
+    }
+
+    /// The run's artifacts named `name`, also just after the artifact was finalized: the
+    /// listing can lag behind finalizing, while signing a URL for the name does not. So when the
+    /// listing holds none, a URL is asked for `name`; only when one is signed, the artifact
+    /// exists, and the run is listed again, back to back, until it is listed or the longest
+    /// waits of the retry rules ([`TwirpRetry::longest_waits`]) pass. Any failure to sign, the
+    /// service's `not_found` above all, answers none, as the listing did.
+    pub fn find(&self, name: &str) -> Result<Vec<Artifact>, Error> {
+        let filter = Filter::Name(name.to_owned());
+        let found = self.list(&filter)?;
+        if !found.is_empty() || self.signed_url(name).is_err() {
+            return Ok(found);
+        }
+        (self.config.log)(Level::Debug, &format!("Artifact '{name}' is signed but not listed yet; listing it again"));
+        let start = Instant::now();
+        loop {
+            let found = self.list(&filter)?;
+            if !found.is_empty() || start.elapsed() > self.config.retry.longest_waits() {
+                return Ok(found);
+            }
+        }
     }
 
     /// The run's newest artifact named `name`.
@@ -347,7 +406,7 @@ impl Service {
                 Answer::Done(value) => {
                     return serde_json::from_value(value).map_err(|source| Error::Decode { method, source });
                 }
-                Answer::Usage => return Err(fail(Failure::Usage)),
+                Answer::Usage => return Err(fail(Failure::Usage { recalculated: self.config.quota_says_recalculated })),
                 Answer::Unreachable(code) => return Err(fail(Failure::Network(code))),
                 Answer::Failed { retryable, message, retry_after } => (retryable, message, retry_after),
             };
@@ -357,8 +416,8 @@ impl Service {
             if attempt + 1 == retry.attempts {
                 return Err(fail(Failure::Exhausted { attempts: retry.attempts, last: message }));
             }
-            let wait = retry_after.unwrap_or_else(|| retry.wait(attempt));
-            if waited + wait > retry.max_total {
+            let wait = retry_after.filter(|_| retry.retry_after).unwrap_or_else(|| retry.wait(attempt));
+            if waited.saturating_add(wait) > retry.max_total {
                 return Err(fail(Failure::WaitExceeded { wait_ms: wait.as_millis(), max_ms: retry.max_total.as_millis(), last: message }));
             }
             (self.config.log)(
@@ -462,7 +521,8 @@ struct CreateRequest<'a> {
     #[serde(skip_serializing_if = "Option::is_none")]
     expires_at: Option<String>,
     version: i32,
-    mime_type: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mime_type: Option<&'a str>,
 }
 
 #[derive(Serialize)]
@@ -481,8 +541,6 @@ struct ListRequest<'a> {
     ids: WireIds<'a>,
     #[serde(skip_serializing_if = "Option::is_none")]
     name_filter: Option<&'a str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    id_filter: Option<String>,
 }
 
 #[derive(Serialize)]

@@ -2,11 +2,16 @@
 //!
 //! A block's request that runs long by the recent blocks' times is raced by another on a
 //! connection of its own, and the first to succeed sends the block: one stalled connection does
-//! not hold the upload. A request that fails is tried again by the retry rules, as before.
+//! not hold the upload. So is one whose answer is silent too long once its body is written
+//! ([`UploadOptions::silence`] and the time the body took to write), which also frees a first
+//! block, before there are recent times. A wait for an answer is never given up: when every
+//! request of a block is silent the upload waits, and only a [`Stopper`] ends it. A request
+//! that fails, or on which no byte is written or no connection made for the silence, is a
+//! failed try, tried again by the retry rules.
 //! Sending a block twice is safe: a block id names its bytes until the list is committed.
 
 use std::collections::VecDeque;
-use std::io::{self, Write};
+use std::io::{self, Read, Write};
 use std::mem;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
@@ -21,7 +26,7 @@ use ureq::Agent;
 
 use crate::Error;
 use crate::blob::{HEDGE_AFTER, RACERS, WINDOW, expected};
-use crate::http::{self, Put, Retry, STORAGE_VERSION, lock, with_query};
+use crate::http::{self, Put, PutFailure, Retry, STORAGE_VERSION, lock, with_query};
 
 /// How a [`BlockUpload`] cuts and sends.
 #[derive(Clone, Debug)]
@@ -36,6 +41,10 @@ pub struct UploadOptions {
     pub content_type: String,
     /// How a failed block or commit is tried again.
     pub retry: Retry,
+    /// How long a block request may go without connecting or writing a byte before it is a
+    /// failed try, and how long its answer may be silent, past the time its body took to
+    /// write, before another request races it; as [`crate::STALL_TIMEOUT`].
+    pub silence: Duration,
     /// The `User-Agent` header.
     pub user_agent: String,
     /// Told the bytes sent so far after every block sent.
@@ -61,6 +70,7 @@ impl Default for UploadOptions {
             queue: 8,
             content_type: "application/zip".to_owned(),
             retry: Retry::default(),
+            silence: http::STALL_TIMEOUT,
             user_agent: crate::user_agent(None),
             progress: None,
         }
@@ -76,7 +86,7 @@ pub struct Uploaded {
     pub sha256: [u8; 32],
     /// Blocks it was sent in.
     pub blocks: u64,
-    /// Times a block was sent again because a request for it ran long.
+    /// Times a block was sent again because a request for it ran long or its answer was silent.
     pub raced: u64,
 }
 
@@ -100,27 +110,43 @@ struct Shared {
     recent: Mutex<VecDeque<(Duration, usize)>>,
     /// Signalled when a block request ends.
     wake: Condvar,
-    /// Times a block was sent again because a request for it ran long.
+    /// Times a block was sent again because a request for it ran long or its answer was silent.
     raced: AtomicU64,
 }
 
-/// The requests racing in one try to send a block, and their outcomes: a failure comes with
-/// whether it is worth another try.
+/// The requests racing in one try to send a block.
 struct Race {
     /// The block's URL.
     url: Arc<str>,
     block: Arc<Vec<u8>>,
-    outcomes: Mutex<Vec<Result<(), (bool, Error)>>>,
+    /// Set once the race is won or given up: a request still writing its body stops.
+    over: AtomicBool,
+    /// Each request started, in the order started.
+    racers: Mutex<Vec<Racer>>,
+}
+
+/// One request of a [`Race`].
+struct Racer {
+    /// When its answer counts as silent: set once its body is written.
+    silent_at: Option<Instant>,
+    /// How it ended, once it did: a failure comes with whether it is worth another try.
+    outcome: Option<Result<(), PutFailure>>,
+    /// The agent it runs on, shut down when it loses the race while still running.
+    agent: Agent,
 }
 
 impl Shared {
+    /// Stops the upload with `error`, unless an earlier failure stopped it, and wakes every
+    /// sender waiting on a race.
     fn fail(&self, error: Error) {
         lock(&self.failure).get_or_insert(error);
         self.stop.store(true, Ordering::SeqCst);
+        let _recent = lock(&self.recent);
+        self.wake.notify_all();
     }
 
-    /// Records a request's outcome in its race and wakes every waiting sender.
-    fn finished(&self, race: &Race, outcome: Result<(), (bool, Error)>, took: Duration) {
+    /// Records the outcome of request `index` of `race` and wakes every waiting sender.
+    fn finished(&self, (race, index): (&Race, usize), outcome: Result<(), PutFailure>, took: Duration) {
         let mut recent = lock(&self.recent);
         if outcome.is_ok() {
             if recent.len() == WINDOW {
@@ -128,7 +154,20 @@ impl Shared {
             }
             recent.push_back((took, race.block.len()));
         }
-        lock(&race.outcomes).push(outcome);
+        if let Some(racer) = lock(&race.racers).get_mut(index) {
+            racer.outcome = Some(outcome);
+        }
+        drop(recent);
+        self.wake.notify_all();
+    }
+
+    /// Records when the answer of request `index` of `race` counts as silent and wakes every
+    /// waiting sender.
+    fn written(&self, (race, index): (&Race, usize), silent_at: Instant) {
+        let recent = lock(&self.recent);
+        if let Some(racer) = lock(&race.racers).get_mut(index) {
+            racer.silent_at = Some(silent_at);
+        }
         drop(recent);
         self.wake.notify_all();
     }
@@ -173,17 +212,18 @@ impl BlockUpload {
     /// An upload to the signed blob URL `url`.
     pub fn new(url: &str, options: UploadOptions) -> Result<Self, Error> {
         let connections = options.connections.max(1);
-        let agent = http::agent(&options.user_agent, connections);
+        let agent = http::agent(&options.user_agent, 1, options.silence);
         let (sender, receiver) = bounded(options.queue);
         let shared = Arc::new(Shared::default());
         let prefix = block_prefix();
         let mut threads = Vec::with_capacity(connections);
         for index in 0..connections {
             let sending = Sending {
-                agent: agent.clone(),
+                own: http::sending_agent(&options.user_agent, options.silence),
                 url: url.to_owned(),
                 prefix: prefix.clone(),
                 retry: options.retry,
+                silence: options.silence,
                 progress: options.progress.clone(),
                 shared: Arc::clone(&shared),
             };
@@ -212,6 +252,11 @@ impl BlockUpload {
             threads,
             shared,
         })
+    }
+
+    /// A handle that stops this upload from another thread.
+    pub fn stopper(&self) -> Stopper {
+        Stopper(Arc::clone(&self.shared))
     }
 
     /// Full blocks waiting for a sending thread, not yet being sent.
@@ -325,12 +370,34 @@ impl Drop for BlockUpload {
     }
 }
 
+/// Stops a [`BlockUpload`] from another thread: no block is sent after, the senders stop
+/// waiting on their requests, and writing, [`BlockUpload::finish`] and [`BlockUpload::abort`]
+/// answer the error given.
+#[derive(Clone)]
+pub struct Stopper(Arc<Shared>);
+
+impl std::fmt::Debug for Stopper {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Stopper")
+    }
+}
+
+impl Stopper {
+    /// Stops the upload with `error`, unless a failure stopped it first.
+    pub fn stop(&self, error: Error) {
+        self.0.fail(error);
+    }
+}
+
 /// One sending thread's part.
 struct Sending {
-    agent: Agent,
+    /// The connection its first request for a block runs on; a new one once a request on it
+    /// lost a race still running.
+    own: Agent,
     url: String,
     prefix: String,
     retry: Retry,
+    silence: Duration,
     progress: Option<Progress>,
     shared: Arc<Shared>,
 }
@@ -338,7 +405,7 @@ struct Sending {
 impl Sending {
     /// Sends queued blocks until the writer closes the queue; after a failure, only drains it so
     /// the writer never waits on a full queue.
-    fn run(&self, receiver: &Receiver<(u64, Vec<u8>)>) {
+    fn run(mut self, receiver: &Receiver<(u64, Vec<u8>)>) {
         for (index, block) in receiver {
             if self.shared.stop.load(Ordering::SeqCst) {
                 continue;
@@ -355,14 +422,25 @@ impl Sending {
 
     /// Sends `block` to `url`, trying again by the retry rules on what the Azure storage SDK
     /// retries: connection failures, 500 and 503. Each retry opens a connection of its own.
-    fn send(&self, url: &Arc<str>, block: &Arc<Vec<u8>>) -> Result<(), Error> {
+    fn send(&mut self, url: &Arc<str>, block: &Arc<Vec<u8>>) -> Result<(), Error> {
         let mut failed = 0;
         loop {
-            let race = Arc::new(Race { url: Arc::clone(url), block: Arc::clone(block), outcomes: Mutex::new(Vec::new()) });
-            let agent = if failed == 0 { self.agent.clone() } else { http::fresh(&self.agent) };
-            let Err((again, error)) = self.race(&race, agent) else { return Ok(()) };
+            let race = Arc::new(Race {
+                url: Arc::clone(url),
+                block: Arc::clone(block),
+                over: AtomicBool::new(false),
+                racers: Mutex::new(Vec::new()),
+            });
+            let own = failed == 0;
+            let agent = if own { self.own.clone() } else { http::fresh(&self.own) };
+            let tried = self.race(&race, agent);
+            if self.end(&race) && own {
+                self.own = http::fresh(&self.own);
+            }
+            let Err(failure) = tried else { return Ok(()) };
+            let (again, error) = *failure;
             failed += 1;
-            if !again || failed >= self.retry.tries {
+            if !again || failed >= self.retry.tries || self.shared.stop.load(Ordering::SeqCst) {
                 return Err(error);
             }
             thread::sleep(self.retry.wait(failed));
@@ -370,30 +448,38 @@ impl Sending {
     }
 
     /// One try: a request on `agent`, and another on a connection of its own each time the
-    /// newest one runs long. The first request to succeed sends the block; the try fails when
-    /// every request it started did, with the first one's failure.
-    fn race(&self, race: &Arc<Race>, agent: Agent) -> Result<(), (bool, Error)> {
+    /// newest one runs long by the recent blocks' times, or every one still running has written
+    /// its body and its answer is silent past its time. The first request to succeed sends the
+    /// block; the try fails when every request it started did, with the first one's failure.
+    /// With [`RACERS`] started and all silent it waits for one to end, or for a stop.
+    fn race(&self, race: &Arc<Race>, agent: Agent) -> Result<(), PutFailure> {
         self.launch(race, agent);
-        let mut launched = 1;
         let mut last = Instant::now();
         let mut held = lock(&self.shared.recent);
         loop {
-            {
-                let mut outcomes = lock(&race.outcomes);
-                if outcomes.iter().any(Result::is_ok) {
+            let (launched, silent) = {
+                let mut racers = lock(&race.racers);
+                if racers.iter().any(|racer| matches!(racer.outcome, Some(Ok(())))) {
                     return Ok(());
                 }
-                if outcomes.len() == launched {
-                    return outcomes.swap_remove(0);
+                if racers.iter().all(|racer| racer.outcome.is_some()) {
+                    let first = racers.iter_mut().find_map(|racer| racer.outcome.take());
+                    return first.unwrap_or_else(|| Err(Box::new((false, Error::Thread("started no request")))));
                 }
+                let running = racers.iter().filter(|racer| racer.outcome.is_none());
+                let silent = running.map(|racer| racer.silent_at).collect::<Option<Vec<Instant>>>().and_then(|at| at.into_iter().max());
+                (racers.len(), silent)
+            };
+            if self.shared.stop.load(Ordering::SeqCst) {
+                return Err(Box::new((false, Error::Thread("stopped"))));
             }
-            let due = (launched < RACERS).then(|| expected(&held, race.block.len())).flatten().map(|e| last + e * HEDGE_AFTER);
+            let long = expected(&held, race.block.len()).map(|e| last + e * HEDGE_AFTER);
+            let due = if launched < RACERS { long.into_iter().chain(silent).min() } else { None };
             match due {
                 Some(due) if Instant::now() >= due => {
                     drop(held);
-                    self.launch(race, http::fresh(&self.agent));
+                    self.launch(race, http::fresh(&self.own));
                     self.shared.raced.fetch_add(1, Ordering::SeqCst);
-                    launched += 1;
                     last = Instant::now();
                     held = lock(&self.shared.recent);
                 }
@@ -406,20 +492,74 @@ impl Sending {
         }
     }
 
+    /// Ends `race`: a request still writing stops, and one still waiting for its answer has its
+    /// connection shut. Whether the first request was still running.
+    fn end(&self, race: &Race) -> bool {
+        race.over.store(true, Ordering::SeqCst);
+        let racers = lock(&race.racers);
+        for racer in racers.iter().filter(|racer| racer.outcome.is_none()) {
+            racer.agent.clone().shutdown();
+        }
+        racers.first().is_some_and(|racer| racer.outcome.is_none())
+    }
+
     /// Starts one request of `race` on its own thread, on `agent`'s connections; its outcome
     /// joins the race's.
     fn launch(&self, race: &Arc<Race>, agent: Agent) {
-        let (shared, racer) = (Arc::clone(&self.shared), Arc::clone(race));
+        let index = {
+            let mut racers = lock(&race.racers);
+            racers.push(Racer { silent_at: None, outcome: None, agent: agent.clone() });
+            racers.len() - 1
+        };
+        let mut body =
+            Body { shared: Arc::clone(&self.shared), race: Arc::clone(race), index, silence: self.silence, sent: 0, began: None };
         let spawned = thread::Builder::new().name("block-put".into()).spawn(move || {
             let start = Instant::now();
             let headers = [("Content-Type", "application/octet-stream"), ("x-ms-version", STORAGE_VERSION)];
-            let put = Put { action: "uploading a block to", url: &racer.url, body: &racer.block, headers: &headers };
-            let outcome = http::put_once(&agent, &put);
-            shared.finished(&racer, outcome, start.elapsed());
+            let race = Arc::clone(&body.race);
+            let put = Put { action: "uploading a block to", url: &race.url, body: &race.block, headers: &headers };
+            let outcome = http::put_once_from(&agent, &put, &mut body);
+            body.shared.finished((&race, index), outcome, start.elapsed());
         });
         if spawned.is_err() {
-            self.shared.finished(race, Err((false, Error::Thread("could not start"))), Duration::ZERO);
+            self.shared.finished((race, index), Err(Box::new((false, Error::Thread("could not start")))), Duration::ZERO);
         }
+    }
+}
+
+/// A block request's body as it is written: it hands its last byte on its own, once every other
+/// byte was written, and then sets when the request's answer counts as silent: the silence and
+/// the time the body took to write, from then. It ends the request once its race is over.
+struct Body {
+    shared: Arc<Shared>,
+    race: Arc<Race>,
+    /// The request's place in its race.
+    index: usize,
+    silence: Duration,
+    /// Bytes handed on so far.
+    sent: usize,
+    /// When the first bytes were asked for.
+    began: Option<Instant>,
+}
+
+impl Read for Body {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.race.over.load(Ordering::SeqCst) || self.shared.stop.load(Ordering::SeqCst) {
+            return Err(io::Error::other("the block's race is over"));
+        }
+        let block = &self.race.block;
+        let now = Instant::now();
+        let began = *self.began.get_or_insert(now);
+        let last = block.len().saturating_sub(1);
+        let end = if self.sent < last { last } else { block.len() };
+        let take = (end - self.sent).min(buf.len());
+        if take > 0 && self.sent >= last {
+            let took = now.duration_since(began);
+            self.shared.written((&self.race, self.index), now + self.silence + took);
+        }
+        buf[..take].copy_from_slice(&block[self.sent..self.sent + take]);
+        self.sent += take;
+        Ok(take)
     }
 }
 

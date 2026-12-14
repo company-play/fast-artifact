@@ -17,7 +17,7 @@ use serde::de::DeserializeOwned;
 use ureq::Agent;
 use ureq::http::Response;
 
-use crate::http::scrub;
+use crate::http::{self, scrub};
 use crate::{Error, Level, Log};
 
 /// Artifacts a listing page asks for, as `@actions/artifact` asks.
@@ -31,6 +31,19 @@ const API_VERSION: &str = "2022-11-28";
 
 /// Statuses a listing call does not try again, as `@actions/artifact` sets them.
 const NOT_RETRIED: [u16; 5] = [400, 401, 403, 404, 422];
+
+/// How many of a run's artifacts a listing reads.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Listing {
+    /// Every page that holds the first `n` artifacts, as `@actions/artifact` 4.0 and later read.
+    UpTo(u64),
+    /// As `@actions/artifact` before 4.0 reads: the pages of the first 1000 artifacts but the
+    /// last of them.
+    LastPageSkipped,
+}
+
+/// The most artifacts a listing of `@actions/artifact` before 4.0 reads.
+const OLD_MAX_COUNT: u64 = 1000;
 
 /// How listing calls are tried again.
 #[derive(Clone, Copy, Debug)]
@@ -59,6 +72,8 @@ pub struct RestConfig {
     pub user_agent: String,
     /// How listing calls are tried again.
     pub retry: RestRetry,
+    /// How long a call may go without a byte moving before it fails, as [`crate::STALL_TIMEOUT`].
+    pub silence: Duration,
     /// Where the lines a user sees go.
     pub log: Log,
 }
@@ -143,14 +158,14 @@ pub struct Rest {
 impl Rest {
     /// A client calling as `config` says; it follows no redirect.
     pub fn new(config: RestConfig) -> Self {
-        let agent =
-            Agent::config_builder().http_status_as_error(false).max_redirects(0).user_agent(config.user_agent.as_str()).build().into();
+        let builder = Agent::config_builder().http_status_as_error(false).max_redirects(0).user_agent(config.user_agent.as_str());
+        let agent = http::silent_after(builder, config.silence).build().into();
         Self { agent, config }
     }
 
-    /// Every artifact of `run`, a page of 100 at a time, as `listArtifactsPublic` reads them:
-    /// past `max_count` artifacts it warns and reads only the pages that hold `max_count`.
-    pub fn list(&self, run: &Run, max_count: u64) -> Result<Vec<RestArtifact>, Error> {
+    /// The artifacts of `run`, a page of 100 at a time, as `listArtifactsPublic` reads them: past
+    /// the listing's most artifacts it warns and reads only the pages that hold that many.
+    pub fn list(&self, run: &Run, listing: Listing) -> Result<Vec<RestArtifact>, Error> {
         let id = run.id();
         self.log(Level::Info, &format!("Fetching artifact list for workflow run {id} in repository {}/{}", run.owner, run.repo));
         self.retry_note();
@@ -158,12 +173,24 @@ impl Rest {
         let page = |number: u64| self.get::<Page>("listing the run's artifacts", &format!("{path}?per_page={PER_PAGE}&page={number}"));
         let first = page(1)?;
         let mut pages = first.total_count.div_ceil(PER_PAGE);
+        let max_count = match listing {
+            Listing::UpTo(max_count) => max_count,
+            Listing::LastPageSkipped => OLD_MAX_COUNT,
+        };
         if first.total_count > max_count {
-            self.log(Level::Warning, &format!(
-                "Workflow run {id} has {} artifacts, exceeding the limit of {max_count}. Results will be incomplete as only the first {max_count} artifacts will be returned",
-                first.total_count
-            ));
+            self.log(Level::Warning, &match listing {
+                Listing::UpTo(_) => format!(
+                    "Workflow run {id} has {} artifacts, exceeding the limit of {max_count}. Results will be incomplete as only the first {max_count} artifacts will be returned",
+                    first.total_count
+                ),
+                Listing::LastPageSkipped => format!(
+                    "Workflow run {id} has more than 1000 artifacts. Results will be incomplete as only the first {max_count} artifacts will be returned"
+                ),
+            });
             pages = max_count.div_ceil(PER_PAGE);
+        }
+        if listing == Listing::LastPageSkipped {
+            pages = pages.saturating_sub(1);
         }
         let mut artifacts: Vec<RestArtifact> = first.artifacts.into_iter().map(Into::into).collect();
         for number in 2..=pages {

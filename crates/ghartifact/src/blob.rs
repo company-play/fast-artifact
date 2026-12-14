@@ -40,13 +40,16 @@ pub struct BlobOptions {
     pub connections: usize,
     /// How a failed range is tried again.
     pub retry: Retry,
+    /// How long a request may go without a byte moving before it is a failed try, as
+    /// [`crate::STALL_TIMEOUT`].
+    pub silence: Duration,
     /// The `User-Agent` header.
     pub user_agent: String,
 }
 
 impl Default for BlobOptions {
     fn default() -> Self {
-        Self { connections: 32, retry: Retry::default(), user_agent: crate::user_agent(None) }
+        Self { connections: 32, retry: Retry::default(), silence: http::STALL_TIMEOUT, user_agent: crate::user_agent(None) }
     }
 }
 
@@ -55,8 +58,11 @@ impl Default for BlobOptions {
 /// Many threads may call [`Blob::read_range`] at once; each request takes a kept-alive
 /// connection of its own. A range that runs four times longer than the median of the recent
 /// ranges says it needs is raced by another request for it, and again after as long, up to three
-/// requests; the first whole answer wins and the others stop reading and drop their connections. A `403` signs a new URL once and tries again. Other failures are
-/// tried again by [`BlobOptions::retry`], each try on another connection.
+/// requests; the first whole answer wins and the others stop reading and drop their connections.
+/// A request on which no byte moves for [`BlobOptions::silence`] fails, so a first range, which
+/// has no recent ones to be raced by, is freed too. A `403` signs a new URL once and tries
+/// again. Other failures are tried again by [`BlobOptions::retry`], each try on another
+/// connection.
 pub struct Blob {
     agent: Agent,
     /// The URL and how many times it was signed anew.
@@ -92,7 +98,7 @@ impl Blob {
     pub fn new(url: String, resign: Resign, options: &BlobOptions) -> Self {
         let connections = options.connections.max(1);
         Self {
-            agent: http::agent(&options.user_agent, connections * 2),
+            agent: http::agent(&options.user_agent, connections * 2, options.silence),
             url: RwLock::new((0, url)),
             resign,
             resigning: Mutex::new(()),

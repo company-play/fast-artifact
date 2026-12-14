@@ -9,6 +9,7 @@ publish = false
 
 [dependencies]
 fake-github = { path = "../fake-github" }
+releases = { path = "../releases" }
 base64.workspace = true
 flate2.workspace = true
 tar.workspace = true

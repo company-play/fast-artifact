@@ -1,10 +1,10 @@
 //! The search, the zip names and the download `pattern` against the stock actions themselves.
-//! Every `path` case is uploaded by the pinned `actions/upload-artifact` bundle and every
-//! `pattern` case downloaded by the pinned `actions/download-artifact` bundle, each run by Node
-//! against a fake, and what they did is compared with what this crate says they do: the files
-//! found, the root directory, the lines about them, the zip's entries (name, size and CRC-32,
-//! which tells the file read) or the failure; and which artifacts land in which directory.
-//! Fails without `node` or without GitHub to fetch the bundles from.
+//! Every `path` case is uploaded by every pinned `actions/upload-artifact` release and every
+//! `pattern` case downloaded by every pinned `actions/download-artifact` release, each run by
+//! Node against a fake, and what they did is compared with what this crate says that release
+//! does: the files found, the root directory, the lines about them, the zip's entries (name,
+//! size and CRC-32, which tells the file read) or the failure; and which artifacts land in which
+//! directory. Fails without `node` or without GitHub to fetch the bundles from.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -17,6 +17,7 @@ use std::thread;
 use fake_github::Fake;
 use inputs::download::{Artifact, DownloadInputs, Query, select};
 use inputs::{Log, SearchOptions, search, zip_entries};
+use releases::Behaviour;
 use serde_json::{Value, json};
 use stock::{Job, Ran};
 
@@ -315,11 +316,11 @@ fn landed(out: &Path) -> BTreeMap<String, String> {
     into
 }
 
-/// Where this crate says the stock download puts each artifact `pattern` picks.
-fn ours_pattern(pattern: &str, out: &Path) -> BTreeMap<String, String> {
+/// Where this crate says the stock download `behaviour` puts each artifact `pattern` picks.
+fn ours_pattern(pattern: &str, out: &Path, behaviour: Behaviour) -> BTreeMap<String, String> {
     let out_text = out.to_string_lossy();
     let env = [("INPUT_PATTERN", pattern), ("INPUT_PATH", &out_text[..])];
-    let inputs = DownloadInputs::read(&env[..], "/cwd").expect("download inputs");
+    let inputs = DownloadInputs::read(&env[..], "/cwd", behaviour).expect("download inputs");
     let listed: Vec<Artifact> = NAMES
         .iter()
         .enumerate()
@@ -342,7 +343,7 @@ fn scratch() -> PathBuf {
 }
 
 #[test]
-fn the_search_and_zip_names_match_the_stock_upload() {
+fn the_search_and_zip_names_match_every_stock_upload() {
     let stock = stock::ready();
     let scratch = scratch().join("search");
     let (ws, home) = fixture(&scratch.join("tree"));
@@ -353,33 +354,38 @@ fn the_search_and_zip_names_match_the_stock_upload() {
     job.debug = true;
     let (ws, home) = (ws.to_string_lossy().into_owned(), home.to_string_lossy().into_owned());
     let cases = search_cases(&ws);
-    let stock_out = each(&cases, |at, (path, hidden)| {
-        let name = format!("case-{at}");
-        let inputs = [("name", name.as_str()), ("path", path.as_str()), ("include-hidden-files", if *hidden { "true" } else { "false" })];
-        let ran = job.run(&stock.upload, &inputs).expect("the stock upload to run");
-        stock_search(&ran, &fake, &name)
-    });
+    let ours: Vec<Value> = cases.iter().map(|(path, hidden)| ours_search(path, *hidden, &ws, &home)).collect();
     let mut differences = Vec::new();
-    for ((path, hidden), stock) in cases.iter().zip(&stock_out) {
-        let ours = ours_search(path, *hidden, &ws, &home);
-        if &ours != stock {
-            differences.push(format!("path {path:?} hidden {hidden}:\n  stock {stock}\n  ours  {ours}"));
+    for fetched in &stock.uploads {
+        let stock_out = each(&cases, |at, (path, hidden)| {
+            let name = format!("{}-case-{at}", fetched.release.version);
+            let hidden = if *hidden { "true" } else { "false" };
+            let inputs = [("name", name.as_str()), ("path", path.as_str()), ("include-hidden-files", hidden)];
+            let ran = job.run(&fetched.action, &inputs).expect("the stock upload to run");
+            stock_search(&ran, &fake, &name)
+        });
+        for (((path, hidden), stock), ours) in cases.iter().zip(&stock_out).zip(&ours) {
+            if ours != stock {
+                differences.push(format!("{} path {path:?} hidden {hidden}:\n  stock {stock}\n  ours  {ours}", fetched.release));
+            }
         }
+        let zipped = stock_out.iter().filter(|out| out["zip"].is_array()).count();
+        assert!(zipped >= 30, "most cases upload something under {}: {zipped}", fetched.release);
     }
     assert!(
         differences.is_empty(),
-        "{} of {} cases differ from the stock upload:\n{}",
+        "{} cases of {} on {} releases differ from the stock upload:\n{}",
         differences.len(),
         cases.len(),
+        stock.uploads.len(),
         differences.join("\n")
     );
     assert!(cases.len() >= 65);
-    let zipped = stock_out.iter().filter(|out| out["zip"].is_array()).count();
-    assert!(zipped >= 30, "most cases upload something: {zipped}");
+    assert_eq!(stock.uploads.len(), 4);
 }
 
 #[test]
-fn the_download_pattern_matches_the_stock_download() {
+fn the_download_pattern_matches_every_stock_download() {
     let stock = stock::ready();
     let scratch = scratch().join("pattern");
     let fake = Fake::start();
@@ -388,26 +394,41 @@ fn the_download_pattern_matches_the_stock_download() {
         fake.add_artifact(name, who_zip(name, &scratch.join("zips")), "application/zip");
     }
     let job = Job::on(&fake, &scratch.join("job")).expect("a job");
-    let stock_out = each(&PATTERNS, |at, pattern| {
-        let out = scratch.join(format!("out-{at}"));
-        let ran = job.run(&stock.download, &[("pattern", pattern), ("path", &out.to_string_lossy())]).expect("the stock download to run");
-        let ran = ran.ok().expect("the stock download to succeed");
-        let landed = landed(&out);
-        (out, landed, ran)
-    });
     let mut differences = Vec::new();
-    for (pattern, (out, stock, _)) in PATTERNS.iter().zip(&stock_out) {
-        let ours = ours_pattern(pattern, out);
-        if &ours != stock {
-            differences.push(format!("pattern {pattern:?}:\n  stock {stock:?}\n  ours  {ours:?}"));
+    let mut by_release = Vec::new();
+    for fetched in &stock.downloads {
+        let stock_out = each(&PATTERNS, |at, pattern| {
+            let out = scratch.join(format!("out-{}-{at}", fetched.release.version));
+            let inputs = [("pattern", *pattern), ("path", &out.to_string_lossy())];
+            let ran = job.run(&fetched.action, &inputs).expect("the stock download to run");
+            ran.ok().expect("the stock download to succeed");
+            let landed = landed(&out);
+            (out, landed)
+        });
+        for (pattern, (out, stock)) in PATTERNS.iter().zip(&stock_out) {
+            let ours = ours_pattern(pattern, out, Behaviour::of(fetched.release));
+            if &ours != stock {
+                differences.push(format!("{} pattern {pattern:?}:\n  stock {stock:?}\n  ours  {ours:?}", fetched.release));
+            }
         }
+        assert!(stock_out.iter().any(|(_, landed)| landed.len() == 1) && stock_out.iter().any(|(_, landed)| landed.len() > 1));
+        by_release.push(stock_out.into_iter().map(|(_, landed)| landed).collect::<Vec<_>>());
     }
     assert!(
         differences.is_empty(),
-        "{} of {} patterns differ from the stock download:\n{}",
+        "{} patterns of {} on {} releases differ from the stock download:\n{}",
         differences.len(),
         PATTERNS.len(),
+        stock.downloads.len(),
         differences.join("\n")
     );
-    assert!(stock_out.iter().any(|(_, landed, _)| landed.len() == 1) && stock_out.iter().any(|(_, landed, _)| landed.len() > 1));
+    assert_eq!(stock.downloads.len(), 5);
+    // The releases differ where this file says they do: v4 puts a lone artifact in a directory
+    // of its name, and v8 reads an escape in a braced pattern as a `.`.
+    let lone = PATTERNS.iter().position(|pattern| *pattern == "a{b}c").expect("a pattern picking one artifact");
+    assert_eq!(by_release[0][lone]["a{b}c"], "a{b}c");
+    assert_eq!(by_release[1][lone]["a{b}c"], "");
+    let escaped = PATTERNS.iter().position(|pattern| *pattern == "a\\*b{x,y}").expect("an escape in a braced pattern");
+    assert_eq!(by_release[3][escaped].keys().collect::<Vec<_>>(), ["a*bx"]);
+    assert_eq!(by_release[4][escaped].keys().collect::<Vec<_>>(), ["a.bx"]);
 }

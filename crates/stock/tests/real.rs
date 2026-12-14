@@ -65,3 +65,21 @@ fn a_failing_step_says_what_it_wrote() {
     let error = ran.ok().unwrap_err().to_string();
     assert!(error.contains("dist/index.js failed") && error.contains("::error::Unable to download artifact(s)"), "{error}");
 }
+
+#[test]
+fn every_pinned_release_is_fetched_and_runs_on_the_node_the_table_names() {
+    let stock = stock::ready();
+    let fetched: Vec<String> = stock.uploads.iter().chain(&stock.downloads).map(|fetched| fetched.release.to_string()).collect();
+    assert_eq!(fetched, releases::RELEASES.iter().map(ToString::to_string).collect::<Vec<_>>());
+    for fetched in stock.uploads.iter().chain(&stock.downloads) {
+        assert_eq!(fetched.action.using, fetched.release.node, "{}", fetched.release);
+        let behaviour = releases::Behaviour::of(fetched.release);
+        for input in ["archive", "skip-decompress", "digest-mismatch"] {
+            let declared = fetched.action.inputs.iter().any(|declared| declared.name == input);
+            let applies = (input == "archive") == (fetched.release.action == releases::Action::Upload);
+            assert_eq!(declared, applies && behaviour.reads_input(input), "{} {input}", fetched.release);
+        }
+    }
+    assert_eq!(stock.upload.dir, stock.uploads[3].action.dir);
+    assert_eq!(stock.download.dir, stock.downloads[4].action.dir);
+}

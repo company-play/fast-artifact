@@ -1,5 +1,5 @@
-//! A JavaScript action as its `action.yml` declares it: the file Node runs and the inputs with
-//! their defaults.
+//! A JavaScript action as its `action.yml` declares it: the file Node runs, the inputs with their
+//! defaults and whether each is required, and the outputs.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,6 +15,8 @@ pub struct Input {
     pub name: String,
     /// Its default, as written: a value or an expression like `${{ github.run_id }}`.
     pub default: Option<String>,
+    /// Whether `required: true` is set.
+    pub required: bool,
 }
 
 /// A JavaScript action unpacked in a directory.
@@ -28,6 +30,8 @@ pub struct Action {
     pub using: String,
     /// Every declared input, in the file's order.
     pub inputs: Vec<Input>,
+    /// Every declared output's name, in the file's order.
+    pub outputs: Vec<String>,
 }
 
 impl Action {
@@ -51,10 +55,17 @@ impl Action {
         if let Some(declared) = doc["inputs"].as_hash() {
             for (name, spec) in declared {
                 let name = name.as_str().ok_or_else(|| invalid("an input name is not text".to_owned()))?;
-                inputs.push(Input { name: name.to_owned(), default: scalar(&spec["default"]) });
+                let required = spec["required"].as_bool().unwrap_or(false);
+                inputs.push(Input { name: name.to_owned(), default: scalar(&spec["default"]), required });
             }
         }
-        Ok(Self { dir: dir.to_path_buf(), entry, using: using.to_owned(), inputs })
+        let mut outputs = Vec::new();
+        if let Some(declared) = doc["outputs"].as_hash() {
+            for name in declared.keys() {
+                outputs.push(name.as_str().ok_or_else(|| invalid("an output name is not text".to_owned()))?.to_owned());
+            }
+        }
+        Ok(Self { dir: dir.to_path_buf(), entry, using: using.to_owned(), inputs, outputs })
     }
 }
 
@@ -87,12 +98,16 @@ mod tests {
             dir.join("action.yml"),
             "name: x\ninputs:\n  name:\n    default: 'artifact'\n  path:\n    required: true\n  level:\n    default: 6\n  \
              flag:\n    default: false\n  run-id:\n    default: ${{ github.run_id }}\n  long:\n    description: >\n      folded\n    \
-             default: 'x'\nruns:\n  using: 'node24'\n  main: 'dist/index.js'\n",
+             default: 'x'\noutputs:\n  first:\n    description: a\n  second:\n    description: b\nruns:\n  using: 'node24'\n  \
+             main: 'dist/index.js'\n",
         )
         .unwrap();
         let action = Action::load(&dir).unwrap();
         assert_eq!(action.entry, dir.join("dist/index.js"));
         assert_eq!(action.using, "node24");
+        let required: Vec<&str> = action.inputs.iter().filter(|i| i.required).map(|i| i.name.as_str()).collect();
+        assert_eq!(required, ["path"]);
+        assert_eq!(action.outputs, ["first", "second"]);
         let inputs: Vec<(&str, Option<&str>)> = action.inputs.iter().map(|i| (i.name.as_str(), i.default.as_deref())).collect();
         assert_eq!(
             inputs,
