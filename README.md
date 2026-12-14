@@ -48,11 +48,8 @@ uploaded.
 | `actions/download-artifact@v7` | `company-play/download-artifact@v7` | `actions/download-artifact@v7.0.0` |
 | `actions/download-artifact@v8` | `company-play/download-artifact@v8` | `actions/download-artifact@v8.0.2` |
 
-Each stock release named is the newest of its major. fast-artifact numbers its releases within
-a major on its own, `v4.0.0`, then `v4.0.1` and so on; those exact tags never move, and the
-major's tag names the newest of them. A step a release does not cover fails with one line saying
-so; the stock release it behaves as handles it
-([what is not covered](docs/compatibility.md#what-is-not-covered)).
+Each major's tag names the newest fast-artifact release of that major (`v4.0.0`, then `v4.0.1`
+and so on), which behaves as the newest stock release of the same major.
 
 [Numbers and method](bench/README.md) | [Compatibility](docs/compatibility.md) | [How it works](docs/how-it-works.md)
 
