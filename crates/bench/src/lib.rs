@@ -89,6 +89,14 @@ pub enum Error {
     /// A command line the program does not take.
     #[error("{0}")]
     Usage(String),
+    /// An action's `action.yml` is not in the shape a release's action is made from.
+    #[error("{path}: {what}")]
+    ActionFile {
+        /// The file.
+        path: PathBuf,
+        /// What is wrong.
+        what: String,
+    },
 }
 
 /// An [`Error::Io`] maker for `map_err`.

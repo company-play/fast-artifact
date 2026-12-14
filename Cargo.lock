@@ -81,6 +81,7 @@ dependencies = [
  "inputs",
  "nix",
  "pack",
+ "releases",
  "serde",
  "serde_json",
  "sha2",
