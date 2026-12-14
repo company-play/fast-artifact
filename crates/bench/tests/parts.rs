@@ -298,6 +298,6 @@ fn a_readme_without_one_ordered_block_is_refused() {
         "<!-- bench:end -->\nx\n<!-- bench:start -->\n".to_owned(),
     ] {
         let error = report::rewrite_readme(&broken, "x").unwrap_err().to_string();
-        assert!(error.starts_with("the README"), "{error}");
+        assert!(error.starts_with("the file "), "{error}");
     }
 }

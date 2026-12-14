@@ -4,11 +4,13 @@
 //! - [`download`]: `actions/download-artifact` v8, from the step's environment.
 //!
 //! Both actions get what they need passed in as a [`Context`]: the environment, the working
-//! directory, where lines go, a clock and how hard to retry, so tests drive them without the
-//! process environment.
+//! directory, where lines go, a clock, how hard to retry and the stock release they behave as
+//! (the newest when none), so tests drive them without the process environment. Each has an
+//! `uncovered` check, asked first when a release is named.
 
 pub mod context;
 pub mod download;
+pub mod stall;
 pub mod upload;
 
 pub use context::{Context, Lines, Tuning};
@@ -42,6 +44,9 @@ pub enum Error {
     /// A download thread ended in a panic.
     #[error("a download thread panicked")]
     Panicked,
+    /// An artifact planned for download that this download did not list: a fault of its own.
+    #[error("artifact {0} is planned for download but was not listed")]
+    Unlisted(u64),
 }
 
 impl Error {

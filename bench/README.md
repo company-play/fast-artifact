@@ -46,15 +46,19 @@ are; `fast-artifact-bench compare <source> <download>...` checks downloads again
 `fast-artifact-bench launchers` writes the two actions' entry files (`upload/index.js`,
 `download/index.js`), which the repository does not hold; `fast-artifact-bench mark <file> <name>`
 appends the clock and a name to a file; `fast-artifact-bench release <out> <platform>=<binary>...`
-assembles the two release repositories' files (`CONTRIBUTING.md`). The `e2e` workflow uses
-`inputs`, `compare`, `mark`, and `fast-artifact-bench github` to write its results (see Numbers).
+assembles one action for each major, in a directory named by its exact tag, and a manifest of
+them (`CONTRIBUTING.md`). The `e2e` workflow uses `inputs`, `compare`, `mark`, and
+`fast-artifact-bench github` to write its results (see Numbers).
 
 ## The stock actions
 
-The stock actions are the released ones, unmodified: `crates/stock` pins each to a tag and its
-commit, fetches the tag's tarball from GitHub into `target/stock-actions/`, checks the commit,
-reads `action.yml` for the file Node runs and the inputs' defaults, and starts `node <entry>` with
-the environment a runner gives a JavaScript action. Nothing imitates them.
+The stock actions are the released ones, unmodified: `crates/stock` pins each release
+fast-artifact behaves as to a tag and its commit, fetches the tag's tarball from GitHub into
+`target/stock-actions/`, checks the commit, reads `action.yml` for the file Node runs and the
+inputs' defaults, and starts `node <entry>` with the environment a runner gives a JavaScript
+action. Nothing imitates them. The benchmark runs the newest of each,
+`actions/upload-artifact` v7.0.2 and `actions/download-artifact` v8.0.2, against fast-artifact
+without `--as`, which behaves as they do.
 
 ## Arms
 

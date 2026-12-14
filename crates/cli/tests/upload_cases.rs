@@ -153,3 +153,82 @@ fn a_block_that_keeps_failing_fails_the_upload_without_its_signature() {
     let state = job.fake.inner();
     assert!(state.commits.is_empty() && state.artifacts.is_empty(), "nothing committed or finalized");
 }
+
+/// The silence the stall cases give a request, short so they stay fast.
+const SILENCE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The longest a stall case may take: past the silence and its retries, short of the fake's
+/// own hold.
+const STALL_CASE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[test]
+fn a_first_and_only_block_whose_answer_never_comes_is_won_by_its_racer_once_silent() {
+    let mut job = Job::new("stalled-block");
+    job.silence = SILENCE;
+    common::write_files(&job.workspace, &[("f.txt", b"one small file")]);
+    job.fake.set(|s| {
+        s.stall_block.insert(0);
+    });
+    let start = std::time::Instant::now();
+    let ran = job.run(upload::run, &job.env(&[("name", "one"), ("path", "f.txt")]));
+    let took = start.elapsed();
+    assert!(!ran.failed, "{:#?}", ran.lines);
+    assert!(took >= SILENCE && took < STALL_CASE_LIMIT, "{took:?}");
+    assert_eq!(job.fake.inner().block_puts, [0, 0]);
+    assert!(ran.lines.iter().any(|line| line == "1 block request(s) ran long and were sent again on a new connection"), "{:#?}", ran.lines);
+}
+
+/// The upload timeout of the every-racer-silent case, in ms: past the silences that start
+/// every racer.
+const RACED_UPLOAD_TIMEOUT_MS: &str = "1500";
+
+/// Requests that race for one block at most.
+const RACERS: usize = 3;
+
+#[test]
+fn an_upload_whose_every_racer_is_silent_fails_as_stock_once_no_block_is_sent_for_the_upload_timeout() {
+    let mut job = Job::new("stalled-upload");
+    job.silence = SILENCE;
+    common::write_files(&job.workspace, &[("f.txt", b"one small file")]);
+    job.fake.set(|s| s.stall_every = true);
+    let mut env = job.env(&[("name", "one"), ("path", "f.txt")]);
+    env.insert("ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS".to_owned(), RACED_UPLOAD_TIMEOUT_MS.to_owned());
+    let start = std::time::Instant::now();
+    let ran = job.run(upload::run, &env);
+    assert!(start.elapsed() < STALL_CASE_LIMIT, "{:?}", start.elapsed());
+    assert!(ran.failed);
+    let shown = ran.shown();
+    assert_eq!(shown[shown.len() - 2..], ["Beginning upload of artifact content to blob storage", "::error::Upload progress stalled."]);
+    assert_eq!(job.fake.inner().block_puts.len(), RACERS, "every racer, and no try again");
+}
+
+#[test]
+fn no_block_sent_for_the_upload_timeout_fails_as_stock_and_a_bad_one_fails_at_once() {
+    let job = Job::new("upload-timeout");
+    common::write_files(&job.workspace, &[("f.txt", b"one small file")]);
+    job.fake.set(|s| s.block_delay = std::time::Duration::from_secs(1));
+    let mut env = job.env(&[("name", "slow"), ("path", "f.txt")]);
+    env.insert("ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS".to_owned(), "50".to_owned());
+    let start = std::time::Instant::now();
+    let ran = job.run(upload::run, &env);
+    assert!(start.elapsed() < STALL_CASE_LIMIT, "{:?}", start.elapsed());
+    assert!(ran.failed);
+    let shown = ran.shown();
+    assert_eq!(shown[shown.len() - 2..], ["Beginning upload of artifact content to blob storage", "::error::Upload progress stalled."]);
+    assert!(!job.fake.inner().calls.iter().any(|call| call.method == "FinalizeArtifact"));
+
+    env.insert("ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS".to_owned(), "soon".to_owned());
+    env.insert("INPUT_NAME".to_owned(), "bad".to_owned());
+    let ran = job.run(upload::run, &env);
+    assert!(ran.failed);
+    let shown = ran.shown();
+    assert_eq!(
+        shown[shown.len() - 2..],
+        [
+            "Beginning upload of artifact content to blob storage",
+            "::error::Invalid value set for ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS env variable"
+        ]
+    );
+    assert!(!job.fake.inner().block_puts.is_empty(), "the slow upload's block, and none of this one's");
+    assert_eq!(job.fake.inner().block_puts.len(), 1);
+}

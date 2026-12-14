@@ -50,5 +50,5 @@ fn version_and_usage() {
     assert_eq!(text(&version.stdout), format!("fast-artifact {}\n", env!("CARGO_PKG_VERSION")));
     let unknown = binary().arg("unpack").output().unwrap();
     assert_eq!(unknown.status.code(), Some(2));
-    assert_eq!(text(&unknown.stderr), "usage: fast-artifact upload | download | --version\n");
+    assert_eq!(text(&unknown.stderr), "usage: fast-artifact upload [--as <release>] | download [--as <release>] | --version\n");
 }

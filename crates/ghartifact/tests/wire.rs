@@ -8,21 +8,36 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use fake_github::{self as fake, Fake};
 use ghartifact::{
-    BackendIds, Blob, BlobOptions, BlockUpload, Config, Filter, Level, Progress, Rest, RestArtifact, RestConfig, RestRetry, Retry, Run,
-    Service, TwirpRetry, UploadOptions, user_agent,
+    BackendIds, Blob, BlobOptions, BlockUpload, Config, Filter, Level, Listing, Progress, Rest, RestArtifact, RestConfig, RestRetry, Retry,
+    Run, STALL_TIMEOUT, Service, TwirpRetry, UploadOptions, user_agent,
 };
 use sha2::{Digest, Sha256};
 
 fn service(fake: &Fake) -> Service {
-    Service::new(Config {
+    Service::new(config(fake))
+}
+
+fn config(fake: &Fake) -> Config {
+    Config {
         results_url: fake.addr.clone(),
         token: "runtime-token".into(),
         ids: BackendIds { run: "run-a".into(), job: "job-a".into() },
         user_agent: user_agent(None),
-        retry: TwirpRetry { attempts: 5, base: Duration::from_millis(1), multiplier: 1.5, max_total: Duration::from_secs(1) },
+        retry: TwirpRetry {
+            attempts: 5,
+            base: Duration::from_millis(1),
+            multiplier: 1.5,
+            max_total: Duration::from_secs(1),
+            retry_after: true,
+        },
+        silence: STALL_TIMEOUT,
+        quota_says_recalculated: false,
         log: Arc::new(|_, _| {}),
-    })
+    }
 }
+
+/// Requests one try of a block may start: the first and two racing it.
+const RACERS_A_TRY: usize = 3;
 
 /// Retries without waits, so failures stay fast.
 fn quick() -> Retry {
@@ -34,7 +49,7 @@ fn upload_options(connections: usize, queue: usize) -> UploadOptions {
 }
 
 fn blob_options() -> BlobOptions {
-    BlobOptions { connections: 8, retry: quick(), user_agent: user_agent(None) }
+    BlobOptions { connections: 8, retry: quick(), silence: STALL_TIMEOUT, user_agent: user_agent(None) }
 }
 
 /// Bytes that differ at every offset of interest.
@@ -54,7 +69,7 @@ fn no_resign() -> ghartifact::Resign {
 fn an_upload_commits_the_bytes_written_on_parallel_connections() {
     let fake = Fake::start();
     fake.set(|s| s.block_delay = Duration::from_millis(20));
-    let url = service(&fake).create("out", "application/zip", None).unwrap();
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
     let data = bytes(10_500);
     let mut upload = BlockUpload::new(&url, upload_options(4, 2)).unwrap();
     for piece in data.chunks(333) {
@@ -80,7 +95,7 @@ fn service_calls_send_the_stock_requests_and_read_both_namings() {
     let fake = Fake::start();
     let service = service(&fake);
     let expires = UNIX_EPOCH + Duration::from_millis(1_765_627_200_123);
-    service.create("logs", "application/zip", Some(expires)).unwrap();
+    service.create("logs", Some("application/zip"), Some(expires)).unwrap();
     assert_eq!(service.finalize("logs", 123, "abcd").unwrap(), 1);
     fake.set(|s| {
         s.artifacts.push(fake::Stored {
@@ -94,9 +109,9 @@ fn service_calls_send_the_stock_requests_and_read_both_namings() {
         s.sig = 9;
     });
     let by_name = service.list(&Filter::Name("logs".into())).unwrap();
-    let by_id = service.list(&Filter::Id(7)).unwrap();
+    let other = service.list(&Filter::Name("other".into())).unwrap();
     let url = service.signed_url("logs").unwrap();
-    let other = service.signed_url_of(&by_id[0]).unwrap();
+    let other_url = service.signed_url_of(&other[0]).unwrap();
     fake.set(|s| s.camel = true);
     let all = service.list(&Filter::All).unwrap();
     assert_eq!(service.delete("other").unwrap(), 7);
@@ -105,10 +120,10 @@ fn service_calls_send_the_stock_requests_and_read_both_namings() {
     assert_eq!((by_name[0].id, by_name[0].size), (1, 123));
     assert_eq!(by_name[0].digest.as_deref(), Some("sha256:abcd"));
     assert_eq!(by_name[0].created_at, Some(expires));
-    assert_eq!(by_id[0].ids, BackendIds { run: "run-b".into(), job: "job-b".into() });
-    assert_eq!(all, [by_name[0].clone(), by_id[0].clone()], "camelCase answers read the same");
+    assert_eq!(other[0].ids, BackendIds { run: "run-b".into(), job: "job-b".into() });
+    assert_eq!(all, [by_name[0].clone(), other[0].clone()], "camelCase answers read the same");
     assert_eq!(url, format!("{}/blob/logs?sv=1&sig=9", fake.addr));
-    assert!(other.ends_with("/blob/other?sv=1&sig=9"));
+    assert!(other_url.ends_with("/blob/other?sv=1&sig=9"));
 
     let calls = fake.inner().calls.clone();
     let methods: Vec<&str> = calls.iter().map(|c| c.method.as_str()).collect();
@@ -138,7 +153,7 @@ fn service_calls_send_the_stock_requests_and_read_both_namings() {
     );
     assert_eq!(calls[1].body, with(serde_json::json!({"name": "logs", "size": "123", "hash": "sha256:abcd"})));
     assert_eq!(calls[2].body, with(serde_json::json!({"name_filter": "logs"})));
-    assert_eq!(calls[3].body, with(serde_json::json!({"id_filter": "7"})));
+    assert_eq!(calls[3].body, with(serde_json::json!({"name_filter": "other"})));
     assert_eq!(calls[4].body, with(serde_json::json!({"name": "logs"})));
     assert_eq!(
         calls[5].body,
@@ -157,16 +172,52 @@ fn a_service_call_retries_503_and_gives_up_after_five_attempts() {
     let fake = Fake::start();
     let service = service(&fake);
     fake.set(|s| s.fail_calls = 2);
-    service.create("a", "application/zip", None).unwrap();
+    service.create("a", Some("application/zip"), None).unwrap();
     assert_eq!(fake.inner().calls.len(), 3);
 
     fake.set(|s| s.fail_calls = u32::MAX);
-    let error = service.create("b", "application/zip", None).unwrap_err().to_string();
+    let error = service.create("b", Some("application/zip"), None).unwrap_err().to_string();
     assert_eq!(
         error,
         "Failed to CreateArtifact: Failed to make request after 5 attempts: Failed request: (503) Service Unavailable: try later"
     );
     assert_eq!(fake.inner().calls.len(), 8);
+}
+
+#[test]
+fn an_untyped_create_is_a_version_4_zip_and_full_storage_says_so_in_each_clients_words() {
+    let fake = Fake::start();
+    service(&fake).create("old", None, None).unwrap();
+    let body = fake.inner().calls[0].body.clone();
+    assert_eq!(body["version"], 4);
+    assert!(body.get("mime_type").is_none(), "{body}");
+    fake.set(|s| s.storage_full = true);
+    let newer = service(&fake).create("full", Some("application/zip"), None).unwrap_err().to_string();
+    assert_eq!(newer, format!("Failed to CreateArtifact: {}", ghartifact::Failure::Usage { recalculated: false }));
+    assert!(newer.contains("Unable to upload any new artifacts.\nMore info"), "{newer}");
+    let older = Service::new(Config { quota_says_recalculated: true, ..config(&fake) });
+    let older = older.create("full", None, None).unwrap_err().to_string();
+    assert!(older.contains("Unable to upload any new artifacts. Usage is recalculated every 6-12 hours.\nMore info"), "{older}");
+}
+
+#[test]
+fn retry_after_sets_the_wait_only_when_the_client_reads_it() {
+    let fake = Fake::start();
+    fake.set(|s| {
+        s.fail_calls = 1;
+        s.retry_after = Some(600);
+    });
+    let error = service(&fake).create("a", None, None).unwrap_err().to_string();
+    assert_eq!(
+        error,
+        "Failed to CreateArtifact: Retry wait of 600000 ms would exceed the maximum total retry wait of 1000 ms: Failed request: (429) Too Many Requests: slow down"
+    );
+    fake.set(|s| s.fail_calls = 1);
+    let config = config(&fake);
+    let retry = TwirpRetry { retry_after: false, max_total: Duration::MAX, ..config.retry };
+    let started = Instant::now();
+    Service::new(Config { retry, ..config }).create("a", None, None).unwrap();
+    assert!(started.elapsed() < Duration::from_secs(5), "the exponential wait, not Retry-After");
 }
 
 #[test]
@@ -202,7 +253,10 @@ fn a_failed_block_is_sent_again_and_one_that_keeps_failing_fails_the_upload() {
     assert!(error.contains("/blob/never: HTTP 500: <Error><Code>InternalError"), "{error}");
     assert!(!error.contains("sig="), "the signature stays out of errors");
     let state = fake.inner();
-    assert_eq!(state.block_puts.iter().filter(|&&i| i == 1).count(), 3);
+    // Each of the three tries is one request, and a request that runs long by the other blocks'
+    // times on loopback is raced by up to two more.
+    let puts = state.block_puts.iter().filter(|&&i| i == 1).count();
+    assert!((3..=3 * RACERS_A_TRY).contains(&puts), "block 1 was sent {puts} times");
     assert_eq!(state.commits.len(), 1, "the failed upload commits nothing");
 }
 
@@ -265,7 +319,7 @@ fn a_stalled_block_is_sent_again_and_the_upload_does_not_wait_for_it() {
         s.block_delay = Duration::from_millis(2);
         s.stall_block.insert(9);
     });
-    let url = service(&fake).create("out", "application/zip", None).unwrap();
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
     let data = bytes(12 * 1024);
 
     let start = Instant::now();
@@ -303,6 +357,190 @@ fn a_stalled_range_is_raced_and_the_second_request_wins() {
     assert_eq!(state.stalled, 1, "the first request is still held when the read returns");
     assert_eq!(state.ranges.iter().filter(|r| r.0 == 40_960).count(), 2);
     assert!(start.elapsed() < Duration::from_secs(2), "{:?}", start.elapsed());
+}
+
+/// The silence the stall cases give a request, short so they stay fast.
+const SILENCE: Duration = Duration::from_millis(300);
+
+/// The longest a stall case may take: well past the silence and its retries, well short of the
+/// fake's own hold.
+const STALL_CASE_LIMIT: Duration = Duration::from_secs(5);
+
+#[test]
+fn a_first_and_only_block_whose_answer_never_comes_is_won_by_its_racer() {
+    let fake = Fake::start();
+    fake.set(|s| {
+        s.stall_block.insert(0);
+    });
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
+    let data = bytes(100);
+
+    let start = Instant::now();
+    let mut upload = BlockUpload::new(&url, UploadOptions { silence: SILENCE, ..upload_options(2, 2) }).unwrap();
+    upload.write_all(&data).unwrap();
+    let uploaded = upload.finish().unwrap();
+
+    let took = start.elapsed();
+    assert!(took >= SILENCE && took < STALL_CASE_LIMIT, "{took:?}");
+    assert_eq!((uploaded.blocks, uploaded.raced), (1, 1), "no recent times: the silence started the race");
+    let state = fake.inner();
+    assert_eq!(*state.blobs["out"].data, data);
+    assert_eq!(state.block_puts, [0, 0]);
+    assert_eq!(state.stalled_blocks, 1, "the first request is still held when the upload ends");
+}
+
+/// How late the fake answers each block in the late-answer case: past two silences, so each
+/// block is raced by all its racers, yet answered.
+const LATE: Duration = Duration::from_millis(1000);
+
+#[test]
+fn blocks_answered_later_than_the_silence_are_raced_and_the_count_says_so() {
+    let fake = Fake::start();
+    fake.set(|s| s.block_delay = LATE);
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
+    let data = bytes(4 * 1024);
+
+    let mut upload = BlockUpload::new(&url, UploadOptions { silence: SILENCE, ..upload_options(2, 2) }).unwrap();
+    upload.write_all(&data).unwrap();
+    let uploaded = upload.finish().unwrap();
+
+    let state = fake.inner();
+    assert_eq!(*state.blobs["out"].data, data);
+    assert_eq!(uploaded.blocks, 4);
+    assert_eq!(uploaded.raced, 4 * 2, "two racers for each block, at one and two silences");
+    let puts = u64::try_from(state.block_puts.len()).unwrap();
+    assert_eq!(puts, uploaded.blocks + uploaded.raced, "every request the count names reached the fake");
+}
+
+#[test]
+fn a_first_range_read_that_never_answers_is_read_again_once_silent() {
+    let fake = Fake::start();
+    let data = bytes(10_000);
+    fake.put_blob("logs", data.clone());
+    fake.set(|s| {
+        s.stall.insert(0);
+    });
+    let blob = Blob::new(fake.url("logs", 0), no_resign(), &BlobOptions { silence: SILENCE, ..blob_options() });
+
+    let start = Instant::now();
+    assert_eq!(blob.size().unwrap(), 10_000);
+    assert_eq!(blob.read_range(0, 10_000).unwrap(), data);
+
+    let took = start.elapsed();
+    assert!(took >= SILENCE && took < STALL_CASE_LIMIT, "{took:?}");
+    assert_eq!(fake.inner().ranges.iter().filter(|range| **range == (0, 0)).count(), 2, "the bytes=0-0 read, again");
+}
+
+#[test]
+fn when_every_range_request_stalls_the_tries_end_in_an_error_not_a_hang() {
+    let fake = Fake::start();
+    fake.put_blob("logs", bytes(10_000));
+    fake.set(|s| s.stall_every = true);
+
+    let start = Instant::now();
+    let blob = Blob::new(fake.url("logs", 0), no_resign(), &BlobOptions { silence: SILENCE, ..blob_options() });
+    let read = chain(&blob.size().unwrap_err());
+
+    assert!(start.elapsed() < STALL_CASE_LIMIT, "{:?}", start.elapsed());
+    assert!(read.contains("reading the size of") && read.contains("timeout"), "{read}");
+}
+
+/// Requests that race for one block at most, as `RACERS` in the crate.
+const RACERS: usize = 3;
+
+#[test]
+fn when_every_racer_of_a_block_is_silent_the_upload_waits_until_stopped() {
+    let fake = Fake::start();
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
+    fake.set(|s| s.stall_every = true);
+
+    let mut upload = BlockUpload::new(&url, UploadOptions { silence: SILENCE, ..upload_options(2, 2) }).unwrap();
+    upload.write_all(&bytes(100)).unwrap();
+    let stopper = upload.stopper();
+    let finishing = std::thread::spawn(move || upload.finish());
+    fake.wait_until(|s| s.block_puts.len() == RACERS);
+    std::thread::sleep(SILENCE * 3);
+
+    assert!(!finishing.is_finished(), "a silent answer is never given up");
+    assert_eq!(fake.inner().block_puts.len(), RACERS, "no request past the racers, no try again");
+    stopper.stop(ghartifact::Error::Stalled);
+    let start = Instant::now();
+    let stopped = finishing.join().unwrap().unwrap_err();
+    assert!(start.elapsed() < STALL_CASE_LIMIT, "{:?}", start.elapsed());
+    assert!(matches!(stopped, ghartifact::Error::Stalled), "{stopped}");
+    assert!(fake.inner().commits.is_empty());
+}
+
+/// `error` and its causes, joined by `: `.
+fn chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut text = error.to_string();
+    let mut cause = error.source();
+    while let Some(error) = cause {
+        text.push_str(&format!(": {error}"));
+        cause = error.source();
+    }
+    text
+}
+
+/// The silence of the slow-transfer case: a tenth of the time its one block takes to move.
+const SLOW_SILENCE: Duration = Duration::from_millis(200);
+
+/// Bytes a second the slow-transfer case moves: 16 MiB, so its 32 MiB take two seconds, ten
+/// silences, while the system's socket buffers (up to about 10 MiB) take the block's last
+/// bytes a silence and more before the fake reads them.
+const SLOW_RATE: f64 = (16 << 20) as f64;
+
+/// Bytes a second the fake reads each block's body at in the slow-link case: 1 MiB, so a block
+/// the system's socket buffers take at once still waits five silences for its answer.
+const SLOW_LINK_RATE: f64 = (1 << 20) as f64;
+
+/// The block of the slow-link case: 1 MiB, small enough for the socket buffers to hold.
+const SLOW_LINK_BLOCK: usize = 1 << 20;
+
+#[test]
+fn blocks_whose_answers_wait_past_the_silence_for_a_slow_link_are_sent_and_not_failed() {
+    let fake = Fake::start();
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
+    fake.set(|s| s.network.up = Some(SLOW_LINK_RATE));
+    let data = bytes(3 * SLOW_LINK_BLOCK);
+
+    let start = Instant::now();
+    let options = UploadOptions { silence: SILENCE, block_size: SLOW_LINK_BLOCK, ..upload_options(2, 2) };
+    let mut upload = BlockUpload::new(&url, options).unwrap();
+    upload.write_all(&data).unwrap();
+    let uploaded = upload.finish().unwrap();
+
+    assert!(start.elapsed() > SILENCE * 3, "each block took longer than the silence: {:?}", start.elapsed());
+    assert_eq!(*fake.inner().blobs["out"].data, data);
+    assert_eq!(uploaded.blocks, 3);
+}
+
+#[test]
+fn a_transfer_slower_in_total_than_the_silence_but_always_moving_is_not_cut() {
+    let fake = Fake::start();
+    let data = bytes(32 << 20);
+    fake.put_blob("logs", data.clone());
+    let url = service(&fake).create("out", Some("application/zip"), None).unwrap();
+    fake.set(|s| {
+        s.network.down = Some(SLOW_RATE);
+        s.network.up = Some(SLOW_RATE);
+    });
+
+    let start = Instant::now();
+    let blob = Blob::new(fake.url("logs", 0), no_resign(), &BlobOptions { silence: SLOW_SILENCE, ..blob_options() });
+    assert_eq!(blob.read_range(0, data.len()).unwrap(), data);
+    let read = start.elapsed();
+    let options = UploadOptions { silence: SLOW_SILENCE, block_size: data.len(), ..upload_options(1, 1) };
+    let mut upload = BlockUpload::new(&url, options).unwrap();
+    upload.write_all(&data).unwrap();
+    upload.finish().unwrap();
+    let sent = start.elapsed() - read;
+
+    assert!(read > SLOW_SILENCE * 5 && sent > SLOW_SILENCE * 5, "each took longer than the silence in all: {read:?} {sent:?}");
+    let state = fake.inner();
+    assert_eq!(*state.blobs["out"].data, data);
+    assert_eq!(state.block_puts, [0], "sent once: its answer's wait, past the silence, is no race");
+    assert_eq!(state.ranges.iter().filter(|range| range.0 == 0 && range.1 > 0).count(), 1, "read once");
 }
 
 #[test]
@@ -356,7 +594,7 @@ fn a_failed_range_is_read_again_on_a_new_connection_then_fails_loudly() {
 #[test]
 fn progress_hears_every_block_once_with_a_growing_count() {
     let fake = Fake::start();
-    let url = service(&fake).create("counted", "application/zip", None).unwrap();
+    let url = service(&fake).create("counted", Some("application/zip"), None).unwrap();
     let heard = Arc::new(std::sync::Mutex::new(Vec::new()));
     let into = Arc::clone(&heard);
     let options = UploadOptions { progress: Some(Progress(Arc::new(move |sent| into.lock().unwrap().push(sent)))), ..upload_options(3, 2) };
@@ -393,6 +631,7 @@ fn rest(fake: &Fake, lines: &Arc<std::sync::Mutex<Vec<(Level, String)>>>) -> Res
         token: "rest-token".into(),
         user_agent: user_agent(None),
         retry: RestRetry { retries: 2, unit: Duration::ZERO },
+        silence: STALL_TIMEOUT,
         log: Arc::new(move |level, line| into.lock().unwrap().push((level, line.to_owned()))),
     })
 }
@@ -405,7 +644,7 @@ fn a_rest_listing_reads_every_page_up_to_the_most_asked() {
     }
     let lines = Arc::default();
     let run = Run { owner: "o".into(), repo: "r".into(), run_id: Some(42) };
-    let all = rest(&fake, &lines).list(&run, 1000).unwrap();
+    let all = rest(&fake, &lines).list(&run, Listing::UpTo(1000)).unwrap();
     assert_eq!(all.len(), 205);
     assert_eq!(all[204], RestArtifact { name: "a204".into(), id: 205, size: 1, digest: all[204].digest.clone() });
     assert!(all[0].digest.as_deref().unwrap().starts_with("sha256:"));
@@ -429,9 +668,26 @@ fn a_rest_listing_reads_every_page_up_to_the_most_asked() {
     );
 
     let lines = Arc::default();
-    let capped = rest(&fake, &lines).list(&run, 150).unwrap();
+    let capped = rest(&fake, &lines).list(&run, Listing::UpTo(150)).unwrap();
     assert_eq!(capped.len(), 200, "whole pages up to the most asked");
     assert_eq!(lines.lock().unwrap()[2], (Level::Warning, "Workflow run 42 has 205 artifacts, exceeding the limit of 150. Results will be incomplete as only the first 150 artifacts will be returned".to_owned()));
+
+    let short = rest(&fake, &Arc::default()).list(&run, Listing::LastPageSkipped).unwrap();
+    assert_eq!(short.len(), 200, "the first client never reads the last page");
+    for i in 205..1105 {
+        fake.add_artifact(&format!("a{i}"), vec![1], "application/zip");
+    }
+    let lines = Arc::default();
+    let past = rest(&fake, &lines).list(&run, Listing::LastPageSkipped).unwrap();
+    assert_eq!(past.len(), 900, "nine of the ten pages of the first 1000");
+    assert_eq!(
+        lines.lock().unwrap()[2],
+        (
+            Level::Warning,
+            "Workflow run 42 has more than 1000 artifacts. Results will be incomplete as only the first 1000 artifacts will be returned"
+                .to_owned()
+        )
+    );
 }
 
 #[test]
@@ -452,7 +708,7 @@ fn a_rest_download_url_is_the_redirect_location_not_followed() {
     assert_eq!(fake.inner().rest_calls.last().unwrap().path, "/repos/o/r/actions/runs/NaN/artifacts");
 
     fake.set(|s| s.rest_token = "other".into());
-    let refused = rest.list(&run, 1000).unwrap_err().to_string();
+    let refused = rest.list(&run, Listing::UpTo(1000)).unwrap_err().to_string();
     assert_eq!(refused, "Bad credentials - https://docs.github.com/rest");
     assert_eq!(fake.inner().rest_calls.len(), 4, "a 401 is not tried again");
 }

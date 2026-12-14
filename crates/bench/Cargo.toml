@@ -16,6 +16,7 @@ fake-github = { path = "../fake-github" }
 fast-artifact = { path = "../cli" }
 inputs = { path = "../inputs" }
 pack = { path = "../pack" }
+releases = { path = "../releases" }
 stock = { path = "../stock" }
 nix = { version = "0.31", default-features = false, features = ["hostname", "resource"] }
 serde.workspace = true

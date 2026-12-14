@@ -1,4 +1,5 @@
-//! `fast-artifact upload`: `actions/upload-artifact` v7, from the step's environment.
+//! `fast-artifact upload`: `actions/upload-artifact` v7, or the release the command is named,
+//! from the step's environment.
 //!
 //! The work and its lines follow the stock action and the `@actions/artifact` client it calls:
 //! the inputs (bad soft ones fail the step and the upload goes on), the search, what to do when
@@ -11,7 +12,8 @@
 use std::fs::{self, File};
 use std::io::{self, Read as _, Write as _};
 use std::os::unix::fs::MetadataExt as _;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 use ghartifact::{BlockUpload, Progress, Service, UploadOptions};
 use inputs::upload::{self as stock, UploadInputs};
@@ -19,12 +21,41 @@ use inputs::{SearchOptions, SearchResult, js, retention, zip};
 
 use crate::Error;
 use crate::context::{self, Context};
+use crate::stall::{self, Watchdog};
 
 /// Upload connections when `ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY` is not set.
 const CONNECTIONS: usize = 8;
 
 /// Bytes of input a pack chunk holds, and bytes read at a time from an unzipped file.
 pub const CHUNK: usize = 4 << 20;
+
+/// The blob content type an upload that is not typed gives its zip.
+const UNTYPED_CONTENT_TYPE: &str = "zip";
+
+/// What in the step keeps the upload, as a named release, from giving that release's result, if
+/// anything; it is asked before anything is done: a `compression-level` zlib refuses (the stock
+/// action creates the artifact before it fails), an expiry past what a date holds (the stock
+/// action sends an invalid date), a `~` in `path` without `HOME` (the stock action reads the
+/// user's password entry), or no `GITHUB_REPOSITORY` (the stock action reads the event payload).
+/// Inputs that do not read fail as the stock action fails, so they are covered.
+pub fn uncovered(cx: &Context) -> Option<String> {
+    let Ok(inputs) = UploadInputs::read(cx.env, cx.behaviour) else { return None };
+    if let Err(error) = inputs.zlib_level() {
+        return Some(format!("a compression-level zlib refuses ({error})"));
+    }
+    let expiry = retention::expiration(inputs.retention_days, retention::max_retention_days(cx.env), (cx.now_ms)());
+    if let Err(error) = expiry {
+        return Some(format!("a retention-days past what a date holds ({error})"));
+    }
+    let home_needed = inputs.path.lines().any(|line| js::trim(line).trim_start_matches('!').starts_with('~'));
+    if home_needed && cx.var("HOME").is_empty() {
+        return Some("a `~` in the path input with no HOME set".to_owned());
+    }
+    if cx.var("GITHUB_REPOSITORY").is_empty() {
+        return Some("no GITHUB_REPOSITORY set".to_owned());
+    }
+    None
+}
 
 /// Runs the upload; a failure is written as the stock action writes it.
 pub fn run(cx: &Context) {
@@ -72,8 +103,10 @@ fn cores() -> usize {
 }
 
 fn upload(cx: &Context) -> Result<(), Error> {
-    context::max_artifact_count(cx.env)?;
-    let inputs = UploadInputs::read(cx.env)?;
+    if cx.behaviour.reads_max_artifact_count() {
+        context::max_artifact_count(cx.env)?;
+    }
+    let inputs = UploadInputs::read(cx.env, cx.behaviour)?;
     for failure in &inputs.failures {
         cx.lines.fail(failure.clone());
     }
@@ -132,39 +165,55 @@ fn upload_artifact(cx: &Context, inputs: &UploadInputs, found: &SearchResult) ->
     cx.lines.info("Root directory input is valid!");
     let entries = if inputs.archive { pack_entries(found)? } else { Vec::new() };
     let zlib_level = inputs.zlib_level()?;
-    let content_type = ghartifact::mime_type(&file_name);
+    let typed = cx.behaviour.typed_upload();
+    let mime_type = ghartifact::mime_type(&file_name);
+    let content_type = if typed { mime_type } else { UNTYPED_CONTENT_TYPE };
     let service = cx.service()?;
     let expiry = retention::expiration(inputs.retention_days, retention::max_retention_days(cx.env), (cx.now_ms)())?;
     if let Some(warning) = &expiry.warning {
         cx.lines.emit(warning);
     }
-    let url = service.create(&name, content_type, expiry.at.map(context::system_time))?;
+    let url = service.create(&name, typed.then_some(mime_type), expiry.at.map(context::system_time))?;
     if inputs.archive {
         cx.lines.debug(format!("Creating Artifact archive with compressionLevel: {zlib_level}"));
     } else {
         cx.lines.debug(format!("Creating raw file upload stream for: {}", found.files_to_upload[0]));
     }
-    cx.lines.info(format!("Uploading artifact: {file_name}"));
+    if typed {
+        cx.lines.info(format!("Uploading artifact: {file_name}"));
+    }
     let (connections, why) = upload_connections(&cx.var("ACTIONS_ARTIFACT_UPLOAD_CONCURRENCY"), cores())?;
     if let Some(why) = why {
         cx.lines.info(why);
     }
     let block_size = cx.tuning.block_size;
-    cx.lines.debug(format!(
-        "Uploading artifact to blob storage with maxConcurrency: {connections}, bufferSize: {block_size}, contentType: {content_type}"
-    ));
+    cx.lines.debug(if typed {
+        format!(
+            "Uploading artifact to blob storage with maxConcurrency: {connections}, bufferSize: {block_size}, contentType: {content_type}"
+        )
+    } else {
+        format!("Uploading artifact zip to blob storage with maxConcurrency: {connections}, bufferSize: {block_size}")
+    });
     cx.lines.info("Beginning upload of artifact content to blob storage");
+    let timeout_ms = stall::upload_timeout_ms(&cx.var("ACTIONS_ARTIFACT_UPLOAD_TIMEOUT_MS"))?;
     let lines = Arc::clone(&cx.lines);
+    let last = Arc::new(Mutex::new(Instant::now()));
+    let progressed = Arc::clone(&last);
     let options = UploadOptions {
         block_size,
         connections,
         queue: connections,
         content_type: content_type.to_owned(),
         retry: cx.tuning.storage,
+        silence: cx.tuning.silence,
         user_agent: cx.user_agent(),
-        progress: Some(Progress(Arc::new(move |sent| lines.info(format!("Uploaded bytes {sent}"))))),
+        progress: Some(Progress(Arc::new(move |sent| {
+            lines.info(format!("Uploaded bytes {sent}"));
+            *progressed.lock().unwrap_or_else(PoisonError::into_inner) = Instant::now();
+        }))),
     };
     let mut upload = BlockUpload::new(&url, options)?;
+    let watchdog = Watchdog::start(timeout_ms, last, upload.stopper())?;
     let sent = if inputs.archive {
         let level = libdeflate_level(zlib_level);
         send_zip(cx, &entries, level, &mut upload)
@@ -174,24 +223,33 @@ fn upload_artifact(cx: &Context, inputs: &UploadInputs, found: &SearchResult) ->
     if let Err(error) = sent {
         return Err(upload.abort().map_or(error, Error::Service));
     }
-    let uploaded = upload.finish()?;
+    let uploaded = upload.finish();
+    let stalled = watchdog.fired();
+    drop(watchdog);
+    if stalled {
+        return Err(Error::Service(ghartifact::Error::Stalled));
+    }
+    let uploaded = uploaded?;
     if uploaded.raced > 0 {
         cx.lines.info(format!("{} block request(s) ran long and were sent again on a new connection", uploaded.raced));
     }
-    finalize(cx, &service, &name, uploaded)
+    finalize(cx, &service, (&name, uploaded))
 }
 
-/// The lines after the bytes are sent, and `FinalizeArtifact`.
-fn finalize(cx: &Context, service: &Service, name: &str, uploaded: ghartifact::Uploaded) -> Result<Done, Error> {
+/// The lines after the bytes of artifact `name` are sent, and `FinalizeArtifact`.
+fn finalize(cx: &Context, service: &Service, (name, uploaded): (&str, ghartifact::Uploaded)) -> Result<Done, Error> {
+    let typed = cx.behaviour.typed_upload();
     let sha256_hex = uploaded.sha256_hex();
     cx.lines.info("Finished uploading artifact content to blob storage!");
-    cx.lines.info(format!("SHA256 digest of uploaded artifact is {sha256_hex}"));
+    let what = if typed { "artifact" } else { "artifact zip" };
+    cx.lines.info(format!("SHA256 digest of uploaded {what} is {sha256_hex}"));
     if uploaded.size == 0 {
         cx.lines.warning("No data was uploaded to blob storage. Reported upload byte count is 0.");
     }
     cx.lines.info("Finalizing artifact upload");
     let id = service.finalize(name, uploaded.size, &sha256_hex)?;
-    cx.lines.info(format!("Artifact {name} successfully finalized. Artifact ID {id}"));
+    let finalized = if typed { name.to_owned() } else { format!("{name}.zip") };
+    cx.lines.info(format!("Artifact {finalized} successfully finalized. Artifact ID {id}"));
     Ok(Done { size: uploaded.size, sha256_hex, id })
 }
 

@@ -8,7 +8,9 @@ use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use ureq::Agent;
+use ureq::config::ConfigBuilder;
 use ureq::http::Response;
+use ureq::typestate::AgentScope;
 
 use crate::Error;
 
@@ -17,6 +19,14 @@ pub(crate) const STORAGE_VERSION: &str = "2024-11-04";
 
 /// Bytes of a failed answer's body kept for its error.
 const SNIPPET: u64 = 512;
+
+/// How long a request may go without a byte moving before it is given up: the stall timeout of
+/// the stock clients' blob download, `streamExtractExternal`'s `timeout` of 30 000 ms in
+/// `@actions/artifact` 2.3.2 through 6.3.1. Every request here is held to it while it connects
+/// and sends, and every request but a block upload while it waits for or reads its answer; a
+/// request given up counts as a failed try. A block upload's wait for its answer is never cut:
+/// silence there starts a race ([`crate::BlockUpload`]).
+pub const STALL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// When blob storage requests are tried again, as the Azure storage SDK's exponential policy does.
 ///
@@ -47,13 +57,35 @@ impl Retry {
     }
 }
 
-/// An agent that hands back every status as an answer and keeps up to `idle` connections open.
-pub(crate) fn agent(user_agent: &str, idle: usize) -> Agent {
-    Agent::config_builder()
+/// An agent that hands back every status as an answer, keeps up to `idle` connections open, and
+/// gives up a request on which no byte moves for `silence` ([`silent_after`]).
+pub(crate) fn agent(user_agent: &str, idle: usize, silence: Duration) -> Agent {
+    let builder = Agent::config_builder()
         .http_status_as_error(false)
         .user_agent(user_agent)
         .max_idle_connections(idle.max(1))
-        .max_idle_connections_per_host(idle.max(1))
+        .max_idle_connections_per_host(idle.max(1));
+    silent_after(builder, silence).build().into()
+}
+
+/// `builder` giving up a request when resolving its host, connecting, or any one read or write
+/// of it waits `silence`: a transfer that keeps moving is never cut, one that stops is.
+pub(crate) fn silent_after(builder: ConfigBuilder<AgentScope>, silence: Duration) -> ConfigBuilder<AgentScope> {
+    builder.timeout_resolve(Some(silence)).timeout_connect(Some(silence)).timeout_per_read(Some(silence)).timeout_per_write(Some(silence))
+}
+
+/// An agent for block uploads, keeping one connection open: given up when resolving, connecting
+/// or one write waits `silence`, but never while it waits for its answer, which a block upload's
+/// race watches instead.
+pub(crate) fn sending_agent(user_agent: &str, silence: Duration) -> Agent {
+    Agent::config_builder()
+        .http_status_as_error(false)
+        .user_agent(user_agent)
+        .max_idle_connections(1)
+        .max_idle_connections_per_host(1)
+        .timeout_resolve(Some(silence))
+        .timeout_connect(Some(silence))
+        .timeout_per_write(Some(silence))
         .build()
         .into()
 }
@@ -144,7 +176,8 @@ pub(crate) fn put(agent: &Agent, put: &Put<'_>, retry: &Retry) -> Result<(), Err
     let mut failed = 0;
     loop {
         let tried = if failed == 0 { put_once(agent, put) } else { put_once(&fresh(agent), put) };
-        let Err((again, error)) = tried else { return Ok(()) };
+        let Err(failure) = tried else { return Ok(()) };
+        let (again, error) = *failure;
         failed += 1;
         if !again || failed >= retry.tries {
             return Err(error);
@@ -153,13 +186,31 @@ pub(crate) fn put(agent: &Agent, put: &Put<'_>, retry: &Retry) -> Result<(), Err
     }
 }
 
-/// Sends `put` once on `agent`; a failure comes with whether it is worth another try.
-pub(crate) fn put_once(agent: &Agent, put: &Put<'_>) -> Result<(), (bool, Error)> {
+/// A failed send: whether it is worth another try, and the error; boxed, as an error is large.
+pub(crate) type PutFailure = Box<(bool, Error)>;
+
+/// Sends `put` once on `agent`.
+pub(crate) fn put_once(agent: &Agent, put: &Put<'_>) -> Result<(), PutFailure> {
     let mut request = agent.put(put.url);
     for (name, value) in put.headers {
         request = request.header(*name, *value);
     }
-    match request.send(put.body) {
+    answered(put, request.send(put.body))
+}
+
+/// Sends `put` once on `agent`, its body taken from `body`, which gives the bytes of `put.body`;
+/// an error `body` gives ends the request.
+pub(crate) fn put_once_from(agent: &Agent, put: &Put<'_>, body: &mut dyn Read) -> Result<(), PutFailure> {
+    let mut request = agent.put(put.url).header("Content-Length", put.body.len().to_string());
+    for (name, value) in put.headers {
+        request = request.header(*name, *value);
+    }
+    answered(put, request.send(ureq::SendBody::from_reader(body)))
+}
+
+/// What a sent `put` came to.
+fn answered(put: &Put<'_>, sent: Result<Response<ureq::Body>, ureq::Error>) -> Result<(), PutFailure> {
+    match sent {
         Ok(response) if response.status().is_success() => {
             // Reading the empty body to its end hands the connection back for reuse.
             let _ = io::copy(&mut response.into_body().into_reader(), &mut io::sink());
@@ -168,9 +219,9 @@ pub(crate) fn put_once(agent: &Agent, put: &Put<'_>) -> Result<(), (bool, Error)
         Ok(response) => {
             let status = response.status().as_u16();
             let error = Error::Status { action: put.action, url: scrub(put.url), status, body: snippet(response) };
-            Err((matches!(status, 500 | 503), error))
+            Err(Box::new((matches!(status, 500 | 503), error)))
         }
-        Err(source) => Err((transient(&source), Error::Transport { action: put.action, url: scrub(put.url), source })),
+        Err(source) => Err(Box::new((transient(&source), Error::Transport { action: put.action, url: scrub(put.url), source }))),
     }
 }
 

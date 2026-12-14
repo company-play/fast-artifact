@@ -140,7 +140,7 @@ fn run(options: &Options) -> Result<(), Error> {
     let setup = Setup {
         machine: Machine::this(options.machine.clone(), cpus),
         node,
-        stock: stock::PINNED.iter().map(|p| format!("actions/{}@{} {}", p.repo, p.tag, p.commit)).collect(),
+        stock: stock::NEWEST.iter().map(|p| format!("actions/{}@{} {}", p.repo, p.tag, p.commit)).collect(),
         fast_artifact: results::version(&binary)?,
         revision: results::revision(&repo()),
         flags: options.flags.clone(),

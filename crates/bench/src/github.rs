@@ -384,6 +384,9 @@ fn bar(x: f64, y: f64, width: f64, color: &str) -> String {
     )
 }
 
+/// What a chart panel shows of a row: each side's seconds.
+type Pick = fn(&Measured) -> [f64; 2];
+
 /// The weight of fast-artifact's name in the legend.
 const NAME_WEIGHT: u16 = 700;
 /// The weight of fast-artifact's times.
@@ -430,10 +433,10 @@ fn chart(rows: &[Measured], theme: &Theme, runner: &str) -> String {
             o.push(format!("<line x1=\"0\" y1=\"{y}\" x2=\"{WIDTH}\" y2=\"{y}\" stroke=\"{}\" stroke-width=\"1\"/>", theme.grid));
         }
     }
-    let panels: [(&str, fn(&Measured) -> [f64; 2]); 2] = [("Upload, seconds", |row| row.upload), ("Download, seconds", |row| row.download)];
+    let panels: [(&str, Pick); 2] = [("Upload, seconds", |row| row.upload), ("Download, seconds", |row| row.download)];
     for (at, (title, pick)) in panels.into_iter().enumerate() {
         let x0 = LABELS + COLUMN * at as f64;
-        let peak = rows.iter().flat_map(|row| pick(row)).fold(0.0, f64::max);
+        let peak = rows.iter().flat_map(pick).fold(0.0, f64::max);
         let step = tick(peak);
         let last = step * (peak / step).ceil().max(1.0);
         let place = |value: f64| PLOT * value / last;

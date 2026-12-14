@@ -1,0 +1,8 @@
+[package]
+name = "releases"
+description = "The stock artifact action releases fast-artifact behaves as, and the questions where they differ"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
