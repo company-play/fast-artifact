@@ -52,8 +52,8 @@ pub enum Error {
     /// Packing failed.
     #[error(transparent)]
     Pack(#[from] pack::Error),
-    /// A results file could not be read or written.
-    #[error("the results file {path} is not readable")]
+    /// A JSON file, results or a release's manifest, could not be read or written.
+    #[error("the JSON file {path} could not be read or written")]
     Json {
         /// The file.
         path: PathBuf,

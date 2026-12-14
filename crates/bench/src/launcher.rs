@@ -5,15 +5,17 @@
 //! [`write`] puts the file into this repository's two action directories, which run the binary
 //! as the newest stock releases, for a job that builds the binary itself. [`release`] makes a
 //! release's files: for each stock release in [`releases::RELEASES`], one action directory at
-//! `<out>/<upload-artifact or download-artifact>/v<stock version>/`, which becomes that tag of
-//! that release repository. Each holds an `action.yml` with exactly that stock release's inputs
-//! and outputs, the entry file that starts `fast-artifact <command> --as <stock version>`, the
+//! `<out>/<upload-artifact or download-artifact>/<our exact tag>/` (`v4.0.0`), which becomes
+//! that exact tag of that release repository, and beside the directories [`MANIFEST`], which
+//! lists them. Each directory holds an `action.yml` with exactly its stock release's inputs and
+//! outputs, the entry file that starts `fast-artifact <command> --as <stock version>`, the
 //! binaries in `dist/`, the license and a README.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 use releases::{Action, Behaviour, Release};
+use serde::{Deserialize, Serialize};
 
 use crate::{Error, github, io};
 
@@ -96,10 +98,45 @@ const NESTED: [&str; 2] = ["path.join(__dirname, '..', 'dist',", "[path.basename
 /// The organization the release repositories belong to.
 pub const OWNER: &str = "company-play";
 
-/// The directory of `release`'s action under a release's `out`:
-/// `<out>/upload-artifact/v4.6.2`, which is tag `v4.6.2` of `company-play/upload-artifact`.
+/// The file beside a release's action directories that lists them ([`Listed`]).
+pub const MANIFEST: &str = "manifest.json";
+
+/// One action directory of a release as [`MANIFEST`] lists it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Listed {
+    /// The directory under the release's `out`: `upload-artifact/v4.0.0`.
+    pub directory: String,
+    /// The release repository it becomes a tag of: `company-play/upload-artifact`.
+    pub repository: String,
+    /// The exact tag it becomes, which never moves: `v4.0.0`.
+    pub tag: String,
+    /// The major's tag, which moves to the newest exact release of the major: `v4`.
+    pub major: String,
+    /// The stock release it behaves as: `actions/upload-artifact@v4.6.2`.
+    pub stock: String,
+    /// The commit of that stock release.
+    pub stock_commit: String,
+}
+
+impl Listed {
+    /// How [`MANIFEST`] lists `release`'s directory.
+    pub fn of(release: &Release) -> Self {
+        let repo = release.action.repo();
+        Self {
+            directory: format!("{repo}/{}", release.ours_tag()),
+            repository: format!("{OWNER}/{repo}"),
+            tag: release.ours_tag(),
+            major: release.major_tag(),
+            stock: format!("actions/{repo}@{}", release.tag()),
+            stock_commit: release.commit.to_owned(),
+        }
+    }
+}
+
+/// The directory of `release`'s action under a release's `out`: `<out>/upload-artifact/v4.0.0`,
+/// which is exact tag `v4.0.0` of `company-play/upload-artifact`.
 pub fn release_dir(out: &Path, release: &Release) -> PathBuf {
-    out.join(release.action.repo()).join(release.tag())
+    out.join(release.action.repo()).join(release.ours_tag())
 }
 
 /// The entry file of `release`'s action, at the root of its directory with the binaries in
@@ -188,26 +225,27 @@ pub fn action_yml(release: &'static Release, (ours, path): (&str, &Path)) -> Res
 const RAW: &str = "https://raw.githubusercontent.com/company-play/fast-artifact/main";
 
 /// The README of `release`'s action: the chart with `chart` as its text, then the title and the
-/// line to change.
+/// line to change, which names the major's tag.
 fn readme(release: &Release, chart: &str) -> String {
     let name = release.action.repo();
-    let tag = release.tag();
+    let (tag, ours, major) = (release.tag(), release.ours_tag(), release.major_tag());
     let version = env!("CARGO_PKG_VERSION");
     let source = format!("https://github.com/{OWNER}/fast-artifact");
     format!(
         "<a href=\"{source}/blob/main/bench/README.md#numbers\">\n  <picture>\n    \
          <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/bench-dark.svg\">\n    \
          <img src=\"{RAW}/docs/bench-light.svg\" alt=\"{chart}\" width=\"900\">\n  </picture>\n</a>\n\n\
-         # {name} {tag}\n\n\
-         A drop-in replacement for `actions/{name}@{tag}`, several times faster: the same inputs, the\n\
+         # {name} {major}\n\n\
+         A drop-in replacement for `actions/{name}@{major}`, several times faster: the same inputs, the\n\
          same outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
-         ```diff\n- - uses: actions/{name}@{tag}\n+ - uses: {OWNER}/{name}@{tag}\n```\n\n\
-         A step fast-artifact does not cover as `actions/{name}@{tag}` fails with one error line that\n\
+         ```diff\n- - uses: actions/{name}@{major}\n+ - uses: {OWNER}/{name}@{major}\n```\n\n\
+         This is {ours}, the {major} line: it behaves as `actions/{name}@{tag}`, the newest stock\n\
+         {major} release. A step it does not cover as that release fails with one error line that\n\
          names what is not covered; the stock `actions/{name}@{tag}` handles such a step\n\
          ([compatibility]({source}/blob/main/docs/compatibility.md)).\n\n\
-         This is fast-artifact {version} behaving as `actions/{name}@{tag}`, a release of\n\
-         [fast-artifact]({source}): the action's definition, the file that starts it, and its\n\
-         binaries for Linux and macOS, x64 and arm64. The source, the benchmark and its numbers are there.\n\n\
+         It is built from fast-artifact {version}, a release of [fast-artifact]({source}): the\n\
+         action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
+         arm64. The source, the benchmark and its numbers are there.\n\n\
          Built by [Play Compute](https://compute.play.fast): GitHub Actions runners you switch to by\n\
          changing `runs-on`, billed per millisecond.\n"
     )
@@ -216,7 +254,7 @@ fn readme(release: &Release, chart: &str) -> String {
 /// Writes one action directory under `out` for each stock release ([`release_dir`]): its
 /// `action.yml` ([`action_yml`]), its entry file ([`entry`]), the license, a README, and in
 /// `dist/` each of `binaries` as `fast-artifact-<platform>`, the platform as Node names it
-/// (`linux-x64`).
+/// (`linux-x64`); then [`MANIFEST`] in `out`, listing them in [`releases::RELEASES`]' order.
 pub fn release(repo: &Path, out: &Path, binaries: &[(String, PathBuf)]) -> Result<(), Error> {
     if binaries.is_empty() {
         return Err(Error::Usage("a release needs a binary: <platform>=<file>, as in linux-x64=target/release/fast-artifact".to_owned()));
@@ -245,7 +283,10 @@ pub fn release(repo: &Path, out: &Path, binaries: &[(String, PathBuf)]) -> Resul
             fs::copy(binary, dist.join(format!("fast-artifact-{platform}"))).map_err(io("copying", binary))?;
         }
     }
-    Ok(())
+    let listed: Vec<Listed> = releases::RELEASES.iter().map(Listed::of).collect();
+    let manifest = out.join(MANIFEST);
+    let text = serde_json::to_string_pretty(&listed).map_err(|source| Error::Json { path: manifest.clone(), source })?;
+    fs::write(&manifest, text + "\n").map_err(io("writing", &manifest))
 }
 
 /// Writes `index.js` into each action's directory under `repo`.
@@ -300,25 +341,53 @@ mod tests {
     }
 
     #[test]
-    fn a_release_holds_one_action_directory_for_each_stock_release_with_the_binaries() {
+    fn a_release_holds_one_action_directory_per_exact_tag_with_the_binaries_and_a_manifest_that_lists_them() {
         let repo = repo();
         let out = std::env::temp_dir().join(format!("fast-artifact-bench-release-{}", std::process::id()));
         let _ = fs::remove_dir_all(&out);
         let binary = repo.join("LICENSE");
         release(&repo, &out, &[("linux-x64".to_owned(), binary.clone()), ("darwin-arm64".to_owned(), binary.clone())]).unwrap();
-        let mut repos: Vec<String> = fs::read_dir(&out).unwrap().map(|item| item.unwrap().file_name().into_string().unwrap()).collect();
-        repos.sort();
-        assert_eq!(repos, ["download-artifact", "upload-artifact"]);
-        for action in Action::ALL {
-            let mut tags: Vec<String> =
-                fs::read_dir(out.join(action.repo())).unwrap().map(|item| item.unwrap().file_name().into_string().unwrap()).collect();
-            tags.sort();
-            assert_eq!(tags, releases::releases(action).map(Release::tag).collect::<Vec<_>>());
-        }
+        let mut entries: Vec<String> = fs::read_dir(&out).unwrap().map(|item| item.unwrap().file_name().into_string().unwrap()).collect();
+        entries.sort();
+        assert_eq!(entries, ["download-artifact", MANIFEST, "upload-artifact"]);
+        let listed: Vec<Listed> = serde_json::from_str(&fs::read_to_string(out.join(MANIFEST)).unwrap()).unwrap();
+        let mut directories: Vec<String> = Action::ALL
+            .iter()
+            .flat_map(|action| {
+                fs::read_dir(out.join(action.repo()))
+                    .unwrap()
+                    .map(|item| format!("{}/{}", action.repo(), item.unwrap().file_name().into_string().unwrap()))
+            })
+            .collect();
+        directories.sort();
+        let mut named: Vec<String> = listed.iter().map(|listed| listed.directory.clone()).collect();
+        named.sort();
+        assert_eq!(directories, named, "the manifest lists every directory and no other");
+        assert_eq!(listed.len(), releases::RELEASES.len());
         let chart = github::read_chart_text(&fs::read_to_string(repo.join("README.md")).unwrap()).unwrap().to_owned();
-        for release in &releases::RELEASES {
+        for (release, listed) in releases::RELEASES.iter().zip(&listed) {
             let root = release_dir(&out, release);
-            assert_eq!(root, out.join(release.action.repo()).join(release.tag()));
+            assert_eq!(root, out.join(&listed.directory));
+            let (repository, stock) =
+                (format!("company-play/{}", release.action.repo()), format!("actions/{}@{}", release.action.repo(), release.tag()));
+            assert_eq!(
+                (
+                    listed.repository.as_str(),
+                    listed.tag.as_str(),
+                    listed.major.as_str(),
+                    listed.stock.as_str(),
+                    listed.stock_commit.as_str()
+                ),
+                (
+                    repository.as_str(),
+                    format!("v{}.0.0", release.version.major).as_str(),
+                    format!("v{}", release.version.major).as_str(),
+                    stock.as_str(),
+                    release.commit
+                ),
+                "{listed:?}"
+            );
+            assert!(listed.directory.ends_with(&format!("/{}", listed.tag)), "{listed:?}");
             let mut files: Vec<String> =
                 fs::read_dir(&root).unwrap().map(|file| file.unwrap().file_name().into_string().unwrap()).collect();
             files.sort();
@@ -327,11 +396,13 @@ mod tests {
             assert_eq!(fs::read(root.join("dist/fast-artifact-linux-x64")).unwrap(), fs::read(&binary).unwrap());
             assert!(root.join("dist/fast-artifact-darwin-arm64").is_file());
             let readme = fs::read_to_string(root.join("README.md")).unwrap();
-            let (name, tag) = (release.action.repo(), release.tag());
+            let (name, major) = (release.action.repo(), &listed.major);
             assert!(
-                readme.contains(&format!("```diff\n- - uses: actions/{name}@{tag}\n+ - uses: company-play/{name}@{tag}\n```")),
+                readme.contains(&format!("```diff\n- - uses: actions/{name}@{major}\n+ - uses: company-play/{name}@{major}\n```")),
                 "{readme}"
             );
+            assert!(readme.contains(&format!("This is {}, the {major} line", listed.tag)), "{readme}");
+            assert!(readme.contains(&format!("`{}`", listed.stock)), "{readme}");
             assert!(readme.contains(&format!("{RAW}/docs/bench-light.svg\" alt=\"{chart}\"")), "{readme}");
             assert!(
                 readme.starts_with("<a href=\"https://github.com/company-play/fast-artifact/blob/main/bench/README.md#numbers\">"),

@@ -46,8 +46,9 @@ are; `fast-artifact-bench compare <source> <download>...` checks downloads again
 `fast-artifact-bench launchers` writes the two actions' entry files (`upload/index.js`,
 `download/index.js`), which the repository does not hold; `fast-artifact-bench mark <file> <name>`
 appends the clock and a name to a file; `fast-artifact-bench release <out> <platform>=<binary>...`
-assembles one action for each pinned stock release (`CONTRIBUTING.md`). The `e2e` workflow uses
-`inputs`, `compare`, `mark`, and `fast-artifact-bench github` to write its results (see Numbers).
+assembles one action for each major, in a directory named by its exact tag, and a manifest of
+them (`CONTRIBUTING.md`). The `e2e` workflow uses `inputs`, `compare`, `mark`, and
+`fast-artifact-bench github` to write its results (see Numbers).
 
 ## The stock actions
 

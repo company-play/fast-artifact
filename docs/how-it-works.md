@@ -55,19 +55,26 @@ done nothing else; otherwise it runs the step as the release.
 ## How a release is assembled
 
 `cargo run -p bench -- release <out> <platform>=<binary>...` writes one action directory for
-each pinned stock release, at `<out>/<repository>/v<stock version>/`:
+each pinned stock release, at `<out>/<repository>/<exact tag>/`, the exact tag being
+fast-artifact's own release of the stock release's major, and `<out>/manifest.json` beside them:
 
 ```
-<out>/upload-artifact/v4.6.2/    becomes tag v4.6.2 of company-play/upload-artifact
+<out>/manifest.json
+<out>/upload-artifact/v4.0.0/    becomes tag v4.0.0 of company-play/upload-artifact
 <out>/upload-artifact/v5.0.0/
 <out>/upload-artifact/v6.0.0/
-<out>/upload-artifact/v7.0.2/
-<out>/download-artifact/v4.3.0/  becomes tag v4.3.0 of company-play/download-artifact
+<out>/upload-artifact/v7.0.0/
+<out>/download-artifact/v4.0.0/  becomes tag v4.0.0 of company-play/download-artifact
 <out>/download-artifact/v5.0.0/
 <out>/download-artifact/v6.0.0/
 <out>/download-artifact/v7.0.0/
-<out>/download-artifact/v8.0.2/
+<out>/download-artifact/v8.0.0/
 ```
+
+`crates/releases` holds, for each action and major, the exact release, the stock release it
+behaves as and that release's commit. `manifest.json` lists each directory with its repository,
+its exact tag, its major tag, the stock release it behaves as and that release's commit. Inside a
+directory only the README names the exact release; the rest names the stock release.
 
 Each directory holds:
 
@@ -81,15 +88,17 @@ Each directory holds:
   `index.js` adds no line of its own then.
 - `dist/fast-artifact-<platform>-<arch>`, the binaries, named as Node names the platform and
   the architecture.
-- `LICENSE` and a `README.md` with the benchmark's chart and the one line a workflow changes:
-  the action's owner, keeping its version.
+- `LICENSE` and a `README.md` with the benchmark's chart, the one line a workflow changes, which
+  names the major's tag, and the exact release and the stock release it behaves as.
 
-So a workflow changes only the owner of the action it names:
-`actions/upload-artifact@v4.6.2` becomes `company-play/upload-artifact@v4.6.2`. The binaries are
-the same in every directory; only the version `--as` names differs.
+So a workflow changes only the owner of the action it names: `actions/upload-artifact@v4`
+becomes `company-play/upload-artifact@v4`. The binaries are the same in every directory; only
+the version `--as` names differs.
 
 `crates/bench/tests/release.rs` compares each assembled `action.yml` with the stock release's at
-its pinned commit, and checks its `index.js` names the release.
+its pinned commit, and checks its `index.js` names the release; the unit tests of
+`crates/bench/src/launcher.rs` check that `manifest.json` lists exactly the directories written
+and that each README names its major's tag.
 
 ## Why a release carries a JavaScript file
 

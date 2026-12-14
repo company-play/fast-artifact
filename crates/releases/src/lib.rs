@@ -2,7 +2,8 @@
 //!
 //! [`RELEASES`] lists the nine releases: the newest of each major of `actions/upload-artifact`
 //! (v4 to v7) and `actions/download-artifact` (v4 to v8), each with its commit, the Node it runs
-//! on and the `@actions/artifact` client it carries. [`Behaviour`] is the release one invocation
+//! on, the `@actions/artifact` client it carries, and fast-artifact's own exact release of the
+//! same major that behaves as it. [`Behaviour`] is the release one invocation
 //! behaves as; every behaviour that differs between releases is one of its questions. A step
 //! fast-artifact does not cover for a named release ends with [`UNCOVERED`] having done nothing
 //! but write the one line [`Release::uncovered`] gives.
@@ -81,12 +82,26 @@ pub struct Release {
     pub node: &'static str,
     /// The `@actions/artifact` release its bundle carries.
     pub client: Version,
+    /// fast-artifact's exact release that behaves as this stock release: of the same major,
+    /// numbered on its own from `<major>.0.0`. Its tag never moves; the major's tag
+    /// ([`Release::major_tag`]) names the newest exact release of the major.
+    pub ours: Version,
 }
 
 impl Release {
-    /// The release's tag: `v4.6.2`.
+    /// The stock release's tag: `v4.6.2`.
     pub fn tag(&self) -> String {
         format!("v{}", self.version)
+    }
+
+    /// The tag of fast-artifact's exact release that behaves as this one: `v4.0.0`.
+    pub fn ours_tag(&self) -> String {
+        format!("v{}", self.ours)
+    }
+
+    /// The major's tag, the same for the stock action and fast-artifact's: `v4`.
+    pub fn major_tag(&self) -> String {
+        format!("v{}", self.version.major)
     }
 
     /// The text of the one error line a command named this release writes for a step it does
@@ -110,6 +125,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "ea165f8d65b6e75b540449e92b4886f43607fa02",
         node: "node20",
         client: Version::new(2, 3, 2),
+        ours: Version::new(4, 0, 0),
     },
     Release {
         action: Action::Upload,
@@ -117,6 +133,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "330a01c490aca151604b8cf639adc76d48f6c5d4",
         node: "node20",
         client: Version::new(4, 0, 0),
+        ours: Version::new(5, 0, 0),
     },
     Release {
         action: Action::Upload,
@@ -124,6 +141,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "b7c566a772e6b6bfb58ed0dc250532a479d7789f",
         node: "node24",
         client: Version::new(5, 0, 1),
+        ours: Version::new(6, 0, 0),
     },
     Release {
         action: Action::Upload,
@@ -131,6 +149,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "cf430e030ddbb5b0abf93d22962f4752f3646cd9",
         node: "node24",
         client: Version::new(6, 3, 1),
+        ours: Version::new(7, 0, 0),
     },
     Release {
         action: Action::Download,
@@ -138,6 +157,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "d3f86a106a0bac45b974a628896c90dbdf5c8093",
         node: "node20",
         client: Version::new(2, 3, 2),
+        ours: Version::new(4, 0, 0),
     },
     Release {
         action: Action::Download,
@@ -145,6 +165,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "634f93cb2916e3fdff6788551b99b062d0335ce0",
         node: "node20",
         client: Version::new(2, 3, 2),
+        ours: Version::new(5, 0, 0),
     },
     Release {
         action: Action::Download,
@@ -152,6 +173,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "018cc2cf5baa6db3ef3c5f8a56943fffe632ef53",
         node: "node20",
         client: Version::new(4, 0, 0),
+        ours: Version::new(6, 0, 0),
     },
     Release {
         action: Action::Download,
@@ -159,6 +181,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "37930b1c2abaa49bbe596cd826c3c89aef350131",
         node: "node24",
         client: Version::new(5, 0, 1),
+        ours: Version::new(7, 0, 0),
     },
     Release {
         action: Action::Download,
@@ -166,6 +189,7 @@ pub static RELEASES: [Release; 9] = [
         commit: "9000827ccba6bdab643e8b6fd33ac0654aef8333",
         node: "node24",
         client: Version::new(6, 3, 1),
+        ours: Version::new(8, 0, 0),
     },
 ];
 
@@ -337,6 +361,16 @@ mod tests {
         assert_eq!(releases(Action::Download).count(), 5);
         let newest = releases(Action::Download).last().unwrap();
         assert_eq!((newest.to_string(), newest.tag()), ("actions/download-artifact@v8.0.2".to_owned(), "v8.0.2".to_owned()));
+    }
+
+    #[test]
+    fn our_exact_releases_are_of_the_stock_major_and_tagged_apart_from_it() {
+        for release in &RELEASES {
+            assert_eq!(release.ours.major, release.version.major, "{release}");
+            assert_eq!(release.major_tag(), format!("v{}", release.version.major));
+        }
+        let upload = release(Action::Upload, "4.6.2").unwrap();
+        assert_eq!((upload.tag(), upload.ours_tag(), upload.major_tag()), ("v4.6.2".to_owned(), "v4.0.0".to_owned(), "v4".to_owned()));
     }
 
     #[test]

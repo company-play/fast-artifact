@@ -19,37 +19,40 @@ times faster, slightly smaller artifacts, and still an ordinary zip that the sto
 </picture>
 
 ```diff
-- - uses: actions/upload-artifact@v7.0.2
-+ - uses: company-play/upload-artifact@v7.0.2
+- - uses: actions/upload-artifact@v7
++ - uses: company-play/upload-artifact@v7
     with:
       name: build
       path: dist/
 
-- - uses: actions/download-artifact@v8.0.2
-+ - uses: company-play/download-artifact@v8.0.2
+- - uses: actions/download-artifact@v8
++ - uses: company-play/download-artifact@v8
     with:
       name: build
       path: dist/
 ```
 
-Change the owner and keep the version: each release behaves as the stock release of the same
-number, with the same inputs and outputs. Either side reads what the other uploaded.
+Change the owner and keep the major: each major of fast-artifact behaves as the stock release
+of the same major below, with the same inputs and outputs. Either side reads what the other
+uploaded.
 
-| Stock action | fast-artifact |
-|---|---|
-| `actions/upload-artifact@v4` or `@v4.6.2` | `company-play/upload-artifact@v4` or `@v4.6.2` |
-| `actions/upload-artifact@v5` or `@v5.0.0` | `company-play/upload-artifact@v5` or `@v5.0.0` |
-| `actions/upload-artifact@v6` or `@v6.0.0` | `company-play/upload-artifact@v6` or `@v6.0.0` |
-| `actions/upload-artifact@v7` or `@v7.0.2` | `company-play/upload-artifact@v7` or `@v7.0.2` |
-| `actions/download-artifact@v4` or `@v4.3.0` | `company-play/download-artifact@v4` or `@v4.3.0` |
-| `actions/download-artifact@v5` or `@v5.0.0` | `company-play/download-artifact@v5` or `@v5.0.0` |
-| `actions/download-artifact@v6` or `@v6.0.0` | `company-play/download-artifact@v6` or `@v6.0.0` |
-| `actions/download-artifact@v7` or `@v7.0.0` | `company-play/download-artifact@v7` or `@v7.0.0` |
-| `actions/download-artifact@v8` or `@v8.0.2` | `company-play/download-artifact@v8` or `@v8.0.2` |
+| Stock action | fast-artifact | Behaves as |
+|---|---|---|
+| `actions/upload-artifact@v4` | `company-play/upload-artifact@v4` | `actions/upload-artifact@v4.6.2` |
+| `actions/upload-artifact@v5` | `company-play/upload-artifact@v5` | `actions/upload-artifact@v5.0.0` |
+| `actions/upload-artifact@v6` | `company-play/upload-artifact@v6` | `actions/upload-artifact@v6.0.0` |
+| `actions/upload-artifact@v7` | `company-play/upload-artifact@v7` | `actions/upload-artifact@v7.0.2` |
+| `actions/download-artifact@v4` | `company-play/download-artifact@v4` | `actions/download-artifact@v4.3.0` |
+| `actions/download-artifact@v5` | `company-play/download-artifact@v5` | `actions/download-artifact@v5.0.0` |
+| `actions/download-artifact@v6` | `company-play/download-artifact@v6` | `actions/download-artifact@v6.0.0` |
+| `actions/download-artifact@v7` | `company-play/download-artifact@v7` | `actions/download-artifact@v7.0.0` |
+| `actions/download-artifact@v8` | `company-play/download-artifact@v8` | `actions/download-artifact@v8.0.2` |
 
-Each is the newest release of its major, and the major's tag names the same release. A step one
-of them does not cover fails with one line saying so; the stock action of the same version
-handles it ([what is not covered](docs/compatibility.md#what-is-not-covered)).
+Each stock release named is the newest of its major. fast-artifact numbers its releases within
+a major on its own, `v4.0.0`, then `v4.0.1` and so on; those exact tags never move, and the
+major's tag names the newest of them. A step a release does not cover fails with one line saying
+so; the stock release it behaves as handles it
+([what is not covered](docs/compatibility.md#what-is-not-covered)).
 
 [Numbers and method](bench/README.md) | [Compatibility](docs/compatibility.md) | [How it works](docs/how-it-works.md)
 

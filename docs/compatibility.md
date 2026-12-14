@@ -1,8 +1,8 @@
 # Compatibility with the stock actions
 
-fast-artifact is released as one action for each stock release it behaves as, under the same
-tag: `company-play/upload-artifact@v4.6.2` behaves as `actions/upload-artifact@v4.6.2`, and so on
-for the nine releases [below](#behaving-as-a-stock-release). Each takes the inputs and gives the
+fast-artifact is released as one action for each major of the stock actions, under the same
+major tag: `company-play/upload-artifact@v4` behaves as `actions/upload-artifact@v4.6.2`, the
+newest stock v4, and so on for the nine majors [below](#behaving-as-a-stock-release). Each takes the inputs and gives the
 outputs of its stock release, chooses the same files, names them the same in the zip and picks
 the same artifacts. The rules live in `crates/inputs`; `crates/inputs/tests/stock.rs` checks the
 search, the zip names and the download `pattern` against the stock actions themselves: each of
@@ -118,17 +118,21 @@ as `@actions/artifact-<version>`. Where the releases differ:
 that stock release: its inputs, defaults, lines, outputs, requests and files, as the section
 above lists them. `<release>` is one of the nine pinned releases:
 
-| Stock release | fast-artifact runs | Released as |
-|---|---|---|
-| `actions/upload-artifact@v4.6.2` | `upload --as 4.6.2` | `company-play/upload-artifact@v4.6.2` |
-| `actions/upload-artifact@v5.0.0` | `upload --as 5.0.0` | `company-play/upload-artifact@v5.0.0` |
-| `actions/upload-artifact@v6.0.0` | `upload --as 6.0.0` | `company-play/upload-artifact@v6.0.0` |
-| `actions/upload-artifact@v7.0.2` | `upload --as 7.0.2` | `company-play/upload-artifact@v7.0.2` |
-| `actions/download-artifact@v4.3.0` | `download --as 4.3.0` | `company-play/download-artifact@v4.3.0` |
-| `actions/download-artifact@v5.0.0` | `download --as 5.0.0` | `company-play/download-artifact@v5.0.0` |
-| `actions/download-artifact@v6.0.0` | `download --as 6.0.0` | `company-play/download-artifact@v6.0.0` |
-| `actions/download-artifact@v7.0.0` | `download --as 7.0.0` | `company-play/download-artifact@v7.0.0` |
-| `actions/download-artifact@v8.0.2` | `download --as 8.0.2` | `company-play/download-artifact@v8.0.2` |
+| Stock release | fast-artifact runs | Released as | First exact release |
+|---|---|---|---|
+| `actions/upload-artifact@v4.6.2` | `upload --as 4.6.2` | `company-play/upload-artifact@v4` | `v4.0.0` |
+| `actions/upload-artifact@v5.0.0` | `upload --as 5.0.0` | `company-play/upload-artifact@v5` | `v5.0.0` |
+| `actions/upload-artifact@v6.0.0` | `upload --as 6.0.0` | `company-play/upload-artifact@v6` | `v6.0.0` |
+| `actions/upload-artifact@v7.0.2` | `upload --as 7.0.2` | `company-play/upload-artifact@v7` | `v7.0.0` |
+| `actions/download-artifact@v4.3.0` | `download --as 4.3.0` | `company-play/download-artifact@v4` | `v4.0.0` |
+| `actions/download-artifact@v5.0.0` | `download --as 5.0.0` | `company-play/download-artifact@v5` | `v5.0.0` |
+| `actions/download-artifact@v6.0.0` | `download --as 6.0.0` | `company-play/download-artifact@v6` | `v6.0.0` |
+| `actions/download-artifact@v7.0.0` | `download --as 7.0.0` | `company-play/download-artifact@v7` | `v7.0.0` |
+| `actions/download-artifact@v8.0.2` | `download --as 8.0.2` | `company-play/download-artifact@v8` | `v8.0.0` |
+
+Each major's releases are numbered on their own, `v4.0.0`, then `v4.0.1` and so on, never with a
+stock release's number; an exact tag never moves, and the major's tag names the newest exact
+release of the major.
 
 The pins, with each release's commit, Node and client, are in `crates/releases`; `crates/stock`
 fetches each from GitHub at its commit. Without `--as` each command behaves as the rest of this
