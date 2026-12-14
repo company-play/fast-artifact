@@ -229,7 +229,6 @@ const RAW: &str = "https://raw.githubusercontent.com/company-play/fast-artifact/
 fn readme(release: &Release, chart: &str) -> String {
     let name = release.action.repo();
     let (tag, ours, major) = (release.tag(), release.ours_tag(), release.major_tag());
-    let version = env!("CARGO_PKG_VERSION");
     let source = format!("https://github.com/{OWNER}/fast-artifact");
     format!(
         "<a href=\"{source}/blob/main/bench/README.md#numbers\">\n  <picture>\n    \
@@ -240,10 +239,8 @@ fn readme(release: &Release, chart: &str) -> String {
          same outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
          ```diff\n- - uses: actions/{name}@{major}\n+ - uses: {OWNER}/{name}@{major}\n```\n\n\
          This is {ours}, the {major} line: it behaves as `actions/{name}@{tag}`, the newest stock\n\
-         {major} release. A step it does not cover as that release fails with one error line that\n\
-         names what is not covered; the stock `actions/{name}@{tag}` handles such a step\n\
-         ([compatibility]({source}/blob/main/docs/compatibility.md)).\n\n\
-         It is built from fast-artifact {version}, a release of [fast-artifact]({source}): the\n\
+         {major} release ([compatibility]({source}/blob/main/docs/compatibility.md)).\n\n\
+         It is a release of [fast-artifact]({source}): the\n\
          action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
          arm64. The source, the benchmark and its numbers are there.\n\n\
          Built by [Play Compute](https://compute.play.fast): GitHub Actions runners you switch to by\n\
