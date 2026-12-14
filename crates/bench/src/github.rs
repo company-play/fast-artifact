@@ -297,24 +297,26 @@ fn averages(rows: &[Measured]) -> Chart {
     let mean = |times: fn(&Measured) -> [f64; 2]| [0, 1].map(|i| rows.iter().map(|r| times(r)[i]).sum::<f64>() / rows.len().max(1) as f64);
     let upload = mean(|r| r.upload);
     let download = mean(|r| r.download);
-    let total = [0, 1].map(|i| upload[i] + download[i]);
-    let saved = total[0] - total[1];
-    let headline = if saved > 0.0 { format!("{saved:.2}s saved per round trip on average.") } else { "Average artifact times".into() };
-    let inputs = rows.iter().map(|r| label(&r.input).0).collect::<Vec<_>>().join(", ");
-    let pairs = [("Upload", upload), ("Download", download), ("Round trip", total)]
-        .into_iter()
-        .map(|(name, times)| Pair {
-            label: name.into(),
-            detail: if times[0] >= times[1] {
-                format!("{:.2}s saved", times[0] - times[1])
-            } else {
-                format!("{:.2}s longer", times[1] - times[0])
-            },
-            times,
+    let names = rows
+        .iter()
+        .map(|row| match row.input.as_str() {
+            "diagnostics" => "Playwright",
+            "docker-image" => "Docker",
+            "rust-target" => "Rust",
+            other => other,
         })
+        .collect::<Vec<_>>();
+    let pairs = [("Upload", upload), ("Download", download)]
+        .into_iter()
+        .map(|(name, times)| Pair { label: name.into(), detail: String::new(), times })
         .collect();
-    let description = format!("Mean times across {inputs}");
-    Chart { stem: "bench", headline, subtitle: Some(description.clone()), description, pairs }
+    Chart {
+        stem: "bench",
+        headline: "Average upload and download times".into(),
+        subtitle: Some(names.join("   ·   ")),
+        description: names.join(", "),
+        pairs,
+    }
 }
 
 fn charts(rows: &[Measured]) -> [Chart; 3] {
@@ -323,7 +325,7 @@ fn charts(rows: &[Measured]) -> [Chart; 3] {
 
 impl Chart {
     fn text(&self) -> String {
-        let mut out = format!("{}. GitHub's artifact actions vs fast-artifact.", self.description);
+        let mut out = format!("Lower is better. {}. GitHub's artifact actions vs fast-artifact.", self.description);
         for Pair { label, times: [stock, fast], .. } in &self.pairs {
             let _ = write!(out, " {label}: {stock:.2} s vs {fast:.2} s.");
         }
@@ -358,6 +360,9 @@ struct Theme {
     line: &'static str,
     bar: &'static str,
     stripe: &'static str,
+    grid: &'static str,
+    connector: &'static str,
+    outline: &'static str,
     pink: &'static str,
 }
 
@@ -370,6 +375,9 @@ const THEMES: [Theme; 2] = [
         line: "#d1d9e0",
         bar: "#d1d9e0",
         stripe: "#afb8c1",
+        grid: "#e5e9ef",
+        connector: "#9da6b2",
+        outline: "#59636e",
         pink: "#a3127f",
     },
     Theme {
@@ -380,6 +388,9 @@ const THEMES: [Theme; 2] = [
         line: "#3d444d",
         bar: "#262c36",
         stripe: "#3d444d",
+        grid: "#282f38",
+        connector: "#616b78",
+        outline: "#b8c1cd",
         pink: "#ff40cc",
     },
 ];
@@ -389,21 +400,93 @@ fn xml(text: &str) -> String {
     text.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
 }
 
+fn legend(theme: &Theme, dots: bool) -> String {
+    let Theme { ink, pink, muted, line, .. } = *theme;
+    let (y, stock, fast) = if dots {
+        (
+            124,
+            format!(r#"<circle cx="198" r="5.5" fill="none" stroke="{muted}" stroke-width="3"/>"#),
+            r##"<circle cx="432" r="6.5" fill="#ff40cc"/>"##,
+        )
+    } else {
+        (
+            88,
+            format!(r#"<rect x="192" y="-6" width="12" height="12" rx="2" fill="{muted}"/>"#),
+            r##"<rect x="426" y="-6" width="12" height="12" rx="2" fill="#ff40cc"/>"##,
+        )
+    };
+    format!(
+        r#"<g transform="translate(0 {y})" font-size="16" font-weight="500" text-anchor="start">
+  {stock}
+  <text x="214" y="6" fill="{ink}">GitHub’s artifact actions</text>
+  {fast}
+  <text x="448" y="6" fill="{pink}" font-weight="600">fast-artifact</text>
+  <path d="M570 -9V9" stroke="{line}"/>
+  <text x="594" y="6" fill="{muted}">Lower is better</text>
+</g>"#
+    )
+}
+
+fn comparison(times: [f64; 2]) -> String {
+    match speedup(times) {
+        Some(ratio) if ratio > 1.0 => format!("{ratio:.1}× faster"),
+        Some(ratio) => format!("{ratio:.1}× speedup"),
+        None => String::new(),
+    }
+}
+
+/// Both mean durations use the same horizontal time scale, with room to label the last point.
+fn draw_means(svg: &mut String, pairs: &[Pair], theme: &Theme, peak: f64) {
+    let Theme { surface, ink, muted, pink, grid, connector, outline, .. } = *theme;
+    let step = (peak / 4.32).ceil().max(1.0);
+    let x = |seconds: f64| 159.0 + seconds * 125.5 / step;
+    for i in 0..=4 {
+        let seconds = step * i as f64;
+        let pos = x(seconds);
+        let _ = writeln!(
+            svg,
+            r#"<path d="M{pos} 165V329" stroke="{grid}"/>
+<text x="{pos}" y="358" font-size="14" fill="{muted}" font-family="ui-monospace,Menlo,Consolas,monospace">{seconds}s</text>"#
+        );
+    }
+    for (pair, y) in pairs.iter().zip([211, 305]) {
+        let [stock, fast] = pair.times;
+        let (a, b) = (x(stock), x(fast));
+        // Keep adjacent labels legible if a future run produces similar times.
+        let stock_y = if (a - b).abs() < 90.0 { 31 } else { -19 };
+        let _ = writeln!(
+            svg,
+            r##"<g transform="translate(0 {y})">
+  <path d="M159 0H702" stroke="{grid}"/>
+  <path d="M{b:.2} 0H{a:.2}" stroke="{connector}" stroke-width="3"/>
+  <text x="16" y="7" font-size="22" text-anchor="start" font-weight="600" letter-spacing="-0.5">{}</text>
+  <circle cx="{a:.2}" r="7" fill="{surface}" stroke="{outline}" stroke-width="3"/>
+  <circle cx="{b:.2}" r="8" fill="#ff40cc" stroke="#ff40cc"/>
+  <g font-size="18" font-weight="600" font-family="ui-monospace,Menlo,Consolas,monospace">
+    <text x="{b:.2}" y="-19" fill="{pink}">{fast:.2}s</text>
+    <text x="{a:.2}" y="{stock_y}" fill="{ink}">{stock:.2}s</text>
+  </g>
+  <text x="882" y="9" font-size="29" fill="{pink}" text-anchor="end" font-weight="600" letter-spacing="-0.8">{}</text>
+</g>"##,
+            xml(&pair.label),
+            comparison(pair.times)
+        );
+    }
+}
+
 /// All pairs share a zero baseline and a single seconds scale.
 fn chart(view: &Chart, theme: &Theme, runner: &str) -> String {
-    let Theme { surface, ink, muted, line, bar, stripe, pink, .. } = *theme;
+    let Theme { surface, ink, muted, bar, stripe, .. } = *theme;
     let peak = view.pairs.iter().flat_map(|p| p.times).fold(0.0, f64::max);
     let headline = &view.headline;
-    let (subtitle, offset) = match &view.subtitle {
-        Some(text) => (format!(r#"<text x="450" y="82" font-size="17" fill="{muted}">{}</text>"#, xml(text)), 30),
-        None => (String::new(), 0),
-    };
-    let height = 466 + offset;
+    let dots = view.subtitle.is_some();
+    let height = if dots { 388 } else { 421 };
+    let description = if view.stem == "bench-download" { " Each side downloads its own artifact." } else { "" };
     let mut svg = format!(
         r##"<svg xmlns="http://www.w3.org/2000/svg" width="900" height="{height}" viewBox="0 0 900 {height}" role="img" text-anchor="middle"
      font-family="-apple-system,BlinkMacSystemFont,Segoe UI,Helvetica,Arial,sans-serif" fill="{ink}">
 <title>{headline}</title>
-<desc>{} Whole steps on {} with default settings. Each side downloads its own artifact.</desc>
+<desc>{} Whole steps on {} with default settings.{description}</desc>
 <defs>
   <pattern id="stock" width="6" height="6" patternUnits="userSpaceOnUse">
     <rect width="6" height="6" fill="{bar}"/>
@@ -411,27 +494,40 @@ fn chart(view: &Chart, theme: &Theme, runner: &str) -> String {
   </pattern>
 </defs>
 <rect width="900" height="{height}" rx="6" fill="{surface}"/>
-<text x="450" y="51" font-size="38" font-weight="600" letter-spacing="-1.3">{headline}</text>
-{subtitle}<g transform="translate(0 {offset})">
-<g font-size="16" font-weight="500" text-anchor="start">
-  <rect x="270" y="82" width="12" height="12" rx="2" fill="{muted}"/>
-  <text x="292" y="94">GitHub’s artifact actions</text>
-  <rect x="512" y="82" width="12" height="12" rx="2" fill="#ff40cc"/>
-  <text x="534" y="94" fill="{pink}" font-weight="600">fast-artifact</text>
-</g>
 "##,
         xml(&view.text()),
         xml(runner),
     );
-    let column = 900.0 / view.pairs.len().max(1) as f64;
+    let title_y = if dots { 55 } else { 51 };
+    let _ = writeln!(svg, r#"<text x="450" y="{title_y}" font-size="38" font-weight="600" letter-spacing="-1.3">{headline}</text>"#);
+    if let Some(subtitle) = &view.subtitle {
+        let _ = writeln!(
+            svg,
+            r#"<text x="450" y="90" font-size="18" fill="{muted}" font-weight="500" xml:space="preserve">{}</text>"#,
+            xml(subtitle)
+        );
+    }
+    let _ = writeln!(svg, "{}", legend(theme, dots));
+    if dots {
+        draw_means(&mut svg, &view.pairs, theme, peak);
+    } else {
+        draw_bars(&mut svg, &view.pairs, theme, peak);
+    }
+    svg.push_str("</svg>\n");
+    svg
+}
+
+fn draw_bars(svg: &mut String, pairs: &[Pair], theme: &Theme, peak: f64) {
+    let Theme { ink, pink, muted, line, .. } = *theme;
+    let column = 900.0 / pairs.len().max(1) as f64;
     let width = (column * 0.36).min(106.0);
-    for (i, pair) in view.pairs.iter().enumerate() {
+    for (i, pair) in pairs.iter().enumerate() {
         let x = (i as f64 + 0.5) * column;
         let times = pair.times;
-        let _ = writeln!(svg, r#"<g transform="translate({x:.1} 332)">"#);
+        let _ = writeln!(svg, r#"<g transform="translate({x:.1} 287)">"#);
         for (side, seconds) in times.into_iter().enumerate() {
             let (left, fill, color) = if side == 0 { (-width - 6.0, "url(#stock)", ink) } else { (6.0, "#ff40cc", pink) };
-            let height = if peak > 0.0 { seconds / peak * 176.0 } else { 0.0 };
+            let height = if peak > 0.0 { seconds / peak * 131.0 } else { 0.0 };
             let _ = writeln!(
                 svg,
                 r#"  <rect x="{left}" y="-{height:.2}" width="{width}" height="{height:.2}" fill="{fill}"/>
@@ -450,17 +546,13 @@ fn chart(view: &Chart, theme: &Theme, runner: &str) -> String {
             xml(&pair.label),
             xml(&pair.detail)
         );
-        if let Some(ratio) = speedup(times) {
-            let comparison = if ratio > 1.0 { format!("{ratio:.1}× faster") } else { format!("{ratio:.1}× speedup") };
-            let _ = writeln!(
-                svg,
-                r#"  <text y="103" font-size="29" font-weight="600" letter-spacing="-0.8" fill="{pink}">{comparison}</text>"#
-            );
-        }
+        let _ = writeln!(
+            svg,
+            r#"<text y="103" font-size="29" font-weight="600" letter-spacing="-0.8" fill="{pink}">{}</text>"#,
+            comparison(times)
+        );
         svg.push_str("</g>\n");
     }
-    svg.push_str("</g>\n</svg>\n");
-    svg
 }
 
 /// Writes `text` to `path`.
@@ -581,20 +673,25 @@ mod tests {
     #[test]
     fn the_average_weights_each_artifact_once_and_excludes_cross_downloads() {
         let [avg, up, down] = charts(&rows());
-        assert_eq!(avg.headline, "85.00s saved per round trip on average.");
-        assert!(avg.text().contains("Upload: 31.71 s vs 6.21 s. Download: 66.50 s vs 7.00 s. Round trip: 98.21 s vs 13.21 s."));
-        assert!(avg.text().contains("Docker image, Rust build"));
+        assert_eq!(avg.pairs.len(), 2);
+        assert!(avg.text().contains("Upload: 31.71 s vs 6.21 s. Download: 66.50 s vs 7.00 s."));
+        assert!(avg.text().contains("Docker, Rust"));
         assert_eq!(up.headline, "Up to 5.6× faster uploads.");
         assert_eq!(down.headline, "Up to 10.3× faster downloads.");
         assert_eq!(up.pairs[0].times, [41.42, 7.42]);
         assert_eq!(down.pairs[0].times, [93.0, 9.0]);
         for theme in &THEMES {
             let svg = chart(&avg, theme, "a 4-CPU runner");
-            assert!(svg.contains("7.4× faster"));
-            for seconds in [31.71, 6.21, 66.5, 7.0, 98.21, 13.21] {
+            assert!(svg.contains("5.1× faster") && svg.contains("9.5× faster"));
+            assert_eq!(svg.matches("<circle ").count(), 6);
+            for seconds in [31.71, 6.21, 66.5, 7.0] {
                 assert!(svg.contains(&format!(">{seconds:.2}s</text>")));
-                assert!(svg.contains(&format!("height=\"{:.2}\"", seconds / 98.21 * 176.0)));
             }
+            for view in [&avg, &up, &down] {
+                let image = chart(view, theme, "a runner");
+                assert!(image.contains(">Lower is better</text>"));
+            }
+            assert!(chart(&up, theme, "a runner").contains("height=\"131.00\""));
         }
     }
 
