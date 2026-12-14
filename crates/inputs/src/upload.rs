@@ -5,6 +5,8 @@
 //! does not: the stock action marks the step failed and uploads anyway, so those come back in
 //! [`UploadInputs::failures`] for the command to write first and carry on.
 
+use releases::Behaviour;
+
 use crate::Error;
 use crate::js;
 use crate::search::SearchResult;
@@ -56,25 +58,26 @@ pub struct UploadInputs {
     pub overwrite: bool,
     /// `include-hidden-files`, default false.
     pub include_hidden_files: bool,
-    /// `archive`, default true: false uploads one file as it is, unzipped.
+    /// `archive`, default true: false uploads one file as it is, unzipped. Read only where the
+    /// release has it ([`Behaviour::reads_archive`]); true elsewhere.
     pub archive: bool,
     /// Messages for `core.setFailed`, in order, after which the stock action carries on.
     pub failures: Vec<String>,
 }
 
 impl UploadInputs {
-    /// Reads the inputs from the process environment.
+    /// Reads the inputs from the process environment, as the newest release does.
     pub fn from_env() -> Result<Self, Error> {
-        Self::read(&ProcessEnv)
+        Self::read(&ProcessEnv, Behaviour::NEWEST)
     }
 
-    /// Reads the inputs from `env`.
-    pub fn read(env: &(impl Env + ?Sized)) -> Result<Self, Error> {
+    /// Reads the inputs from `env` as the release `behaviour` reads them.
+    pub fn read(env: &(impl Env + ?Sized), behaviour: Behaviour) -> Result<Self, Error> {
         let name = workflow::get_input(env, "name", "artifact", false)?;
         let path = workflow::get_input(env, "path", "", true)?;
         let overwrite = workflow::get_boolean_input(env, "overwrite", "false")?;
         let include_hidden_files = workflow::get_boolean_input(env, "include-hidden-files", "false")?;
-        let archive = workflow::get_boolean_input(env, "archive", "true")?;
+        let archive = !behaviour.reads_archive() || workflow::get_boolean_input(env, "archive", "true")?;
         let mut failures = Vec::new();
         let behaviour = workflow::get_input(env, "if-no-files-found", "warn", false)?;
         let if_no_files_found = match behaviour.as_str() {
@@ -179,7 +182,15 @@ mod tests {
     use super::*;
 
     fn read(env: &[(&str, &str)]) -> Result<UploadInputs, Error> {
-        UploadInputs::read(env)
+        UploadInputs::read(env, Behaviour::NEWEST)
+    }
+
+    #[test]
+    fn a_release_before_v7_reads_no_archive_input() {
+        let v6 = Behaviour::of(releases::release(releases::Action::Upload, "6.0.0").unwrap());
+        let inputs = UploadInputs::read(&[("INPUT_PATH", "x"), ("INPUT_ARCHIVE", "no")][..], v6).unwrap();
+        assert!(inputs.archive, "not read, so neither false nor refused");
+        assert!(matches!(read(&[("INPUT_PATH", "x"), ("INPUT_ARCHIVE", "no")]), Err(Error::NotBoolean(name)) if name == "archive"));
     }
 
     #[test]

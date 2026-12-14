@@ -7,9 +7,11 @@
 //! some ids, or the whole run's list), and [`select`] turns the answer into the artifacts to
 //! fetch and the directory each lands in.
 
+use releases::Behaviour;
+
 use crate::Error;
 use crate::js;
-use crate::name_pattern::NamePattern;
+use crate::name_pattern::{EXPANSION_MAX, NamePattern};
 use crate::workflow::{self, Env, Log, ProcessEnv};
 
 /// What to do when a downloaded artifact's digest is not the one listed.
@@ -54,21 +56,27 @@ pub struct DownloadInputs {
     pub merge_multiple: bool,
     /// `github-token`, `repository` and `run-id`, when a token is given.
     pub find_by: Option<FindBy>,
-    /// `skip-decompress`, default false: keep a zip as it came.
+    /// `skip-decompress`, default false: keep a zip as it came. False where the release has no
+    /// such input.
     pub skip_decompress: bool,
-    /// `digest-mismatch`, default `error`.
+    /// `digest-mismatch`, default `error`. Where the release has no such input, a mismatch
+    /// warns.
     pub digest_mismatch: DigestMismatch,
+    /// The release the inputs were read as, which decides the rest of the download.
+    pub behaviour: Behaviour,
 }
 
 impl DownloadInputs {
-    /// Reads the inputs from the process environment, from the working directory.
+    /// Reads the inputs from the process environment, from the working directory, as the newest
+    /// release does.
     pub fn from_env() -> Result<Self, Error> {
         let cwd = std::env::current_dir().map_err(|source| Error::Fs { op: "uv_cwd", path: String::new(), source })?;
-        Self::read(&ProcessEnv, &cwd.to_string_lossy())
+        Self::read(&ProcessEnv, &cwd.to_string_lossy(), Behaviour::NEWEST)
     }
 
-    /// Reads the inputs from `env`, relative paths taken from `cwd`.
-    pub fn read(env: &(impl Env + ?Sized), cwd: &str) -> Result<Self, Error> {
+    /// Reads the inputs from `env` as the release `behaviour` reads them, relative paths taken
+    /// from `cwd`.
+    pub fn read(env: &(impl Env + ?Sized), cwd: &str, behaviour: Behaviour) -> Result<Self, Error> {
         let name = workflow::get_input(env, "name", "", false)?;
         let path = workflow::get_input(env, "path", "", false)?;
         let token = workflow::get_input(env, "github-token", "", false)?;
@@ -77,13 +85,17 @@ impl DownloadInputs {
         let pattern = workflow::get_input(env, "pattern", "", false)?;
         let merge_multiple = workflow::get_boolean_input(env, "merge-multiple", "false")?;
         let artifact_ids = workflow::get_input(env, "artifact-ids", "", false)?;
-        let skip_decompress = workflow::get_boolean_input(env, "skip-decompress", "false")?;
-        let digest_mismatch = match workflow::get_input(env, "digest-mismatch", "error", false)?.as_str() {
-            "ignore" => DigestMismatch::Ignore,
-            "info" => DigestMismatch::Info,
-            "warn" => DigestMismatch::Warn,
-            "error" | "" => DigestMismatch::Error,
-            other => return Err(Error::DigestMismatchValue(other.to_owned())),
+        let skip_decompress = behaviour.reads_skip_decompress() && workflow::get_boolean_input(env, "skip-decompress", "false")?;
+        let digest_mismatch = if behaviour.reads_digest_mismatch() {
+            match workflow::get_input(env, "digest-mismatch", "error", false)?.as_str() {
+                "ignore" => DigestMismatch::Ignore,
+                "info" => DigestMismatch::Info,
+                "warn" => DigestMismatch::Warn,
+                "error" | "" => DigestMismatch::Error,
+                other => return Err(Error::DigestMismatchValue(other.to_owned())),
+            }
+        } else {
+            DigestMismatch::Warn
         };
         let mut path = if path.is_empty() {
             env.var("GITHUB_WORKSPACE").filter(|workspace| !workspace.is_empty()).unwrap_or_else(|| cwd.to_owned())
@@ -108,7 +120,35 @@ impl DownloadInputs {
             }
             Some(FindBy { token, owner: owner.to_owned(), repo: repo.to_owned(), run_id: run_id.map(js::to_i64) })
         };
-        Ok(Self { name, artifact_ids, path, pattern, merge_multiple, find_by, skip_decompress, digest_mismatch })
+        Ok(Self { name, artifact_ids, path, pattern, merge_multiple, find_by, skip_decompress, digest_mismatch, behaviour })
+    }
+
+    /// Whether `pattern` picks the artifacts: neither `name` nor `artifact-ids` is given and it
+    /// is not empty.
+    fn pattern_used(&self) -> bool {
+        self.name.is_empty() && self.artifact_ids.is_empty() && !self.pattern.is_empty()
+    }
+
+    /// The `pattern` compiled as the release matches it.
+    fn name_pattern(&self) -> Result<NamePattern, Error> {
+        NamePattern::new(&self.pattern, self.behaviour.braces_escape_any_character())
+    }
+
+    /// What keeps fast-artifact from picking the artifacts the stock release picks, if anything:
+    /// a `pattern` that picks them with syntax fast-artifact refuses (extglobs, POSIX classes, a
+    /// brace sequence with a step of 0) or whose braces expand past the most patterns it expands
+    /// to.
+    pub fn pattern_uncovered(&self) -> Option<String> {
+        if !self.pattern_used() {
+            return None;
+        }
+        match self.name_pattern() {
+            Err(Error::Unsupported { what, pattern }) => Some(format!("{what} in the pattern input '{pattern}'")),
+            Ok(pattern) if pattern.capped() => {
+                Some(format!("braces in the pattern input '{}' that expand past {EXPANSION_MAX} patterns", self.pattern))
+            }
+            Ok(_) | Err(_) => None,
+        }
     }
 }
 
@@ -245,7 +285,7 @@ pub fn select(inputs: &DownloadInputs, query: &Query, listed: Vec<Artifact>, log
                 listed
             } else {
                 log.push(Log::Info(format!("Filtering artifacts by pattern '{}'", inputs.pattern)));
-                let pattern = NamePattern::new(&inputs.pattern)?;
+                let pattern = inputs.name_pattern()?;
                 let kept: Vec<Artifact> = listed.into_iter().filter(|artifact| pattern.matches(&artifact.name)).collect();
                 log.push(Log::Debug(format!("Filtered from {total} to {} artifacts", kept.len())));
                 kept
@@ -264,7 +304,8 @@ pub fn select(inputs: &DownloadInputs, query: &Query, listed: Vec<Artifact>, log
             )));
         }
     }
-    let one_directory = matches!(query, Query::ByName(_)) || inputs.merge_multiple || artifacts.len() == 1;
+    let lone = artifacts.len() == 1 && inputs.behaviour.lone_artifact_into_path();
+    let one_directory = matches!(query, Query::ByName(_)) || inputs.merge_multiple || lone;
     Ok(artifacts
         .into_iter()
         .map(|artifact| {
@@ -307,7 +348,45 @@ mod tests {
     use super::*;
 
     fn read(env: &[(&str, &str)]) -> Result<DownloadInputs, Error> {
-        DownloadInputs::read(env, "/cwd")
+        DownloadInputs::read(env, "/cwd", Behaviour::NEWEST)
+    }
+
+    fn read_as(env: &[(&str, &str)], version: &str) -> DownloadInputs {
+        DownloadInputs::read(env, "/cwd", Behaviour::of(releases::release(releases::Action::Download, version).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn a_release_before_v8_reads_neither_skip_decompress_nor_digest_mismatch() {
+        let env = [("INPUT_SKIP-DECOMPRESS", "maybe"), ("INPUT_DIGEST-MISMATCH", "loud")];
+        let inputs = read_as(&env, "7.0.0");
+        assert!(!inputs.skip_decompress);
+        assert_eq!(inputs.digest_mismatch, DigestMismatch::Warn, "a mismatch warns");
+        assert!(matches!(read(&env), Err(Error::NotBoolean(_))));
+    }
+
+    #[test]
+    fn v4_puts_a_lone_artifact_in_a_directory_of_its_name() {
+        let listed = vec![artifact("x", 2), artifact("y", 1)];
+        let env = [("INPUT_PATH", "/d"), ("INPUT_PATTERN", "x*")];
+        let plan = select(&read_as(&env, "4.3.0"), &Query::All, listed.clone(), &mut Vec::new()).unwrap();
+        assert_eq!(plan, [Planned { artifact: artifact("x", 2), path: "/d/x".into() }]);
+        let plan = select(&read_as(&env, "5.0.0"), &Query::All, listed, &mut Vec::new()).unwrap();
+        assert_eq!(plan, [Planned { artifact: artifact("x", 2), path: "/d".into() }]);
+    }
+
+    #[test]
+    fn a_pattern_fast_artifact_cannot_match_as_stock_is_named() {
+        let uncovered = |env: &[(&str, &str)]| read(env).unwrap().pattern_uncovered();
+        assert_eq!(uncovered(&[("INPUT_PATTERN", "build-*")]), None);
+        assert_eq!(uncovered(&[("INPUT_PATTERN", "@(a|b)")]).unwrap(), "extglob groups in the pattern input '@(a|b)'");
+        assert!(uncovered(&[("INPUT_PATTERN", "[[:alpha:]]*")]).unwrap().starts_with("POSIX "));
+        assert!(uncovered(&[("INPUT_PATTERN", "v{1..9..0}")]).unwrap().starts_with("a brace sequence with a step of 0 "));
+        assert_eq!(
+            uncovered(&[("INPUT_PATTERN", "v{1..200000}")]).unwrap(),
+            "braces in the pattern input 'v{1..200000}' that expand past 100000 patterns"
+        );
+        assert_eq!(uncovered(&[("INPUT_PATTERN", "@(a|b)"), ("INPUT_NAME", "a")]), None, "a pattern beside a name is not read");
+        assert_eq!(uncovered(&[("INPUT_PATTERN", "@(a|b)"), ("INPUT_ARTIFACT-IDS", "1")]), None);
     }
 
     fn artifact(name: &str, id: i64) -> Artifact {

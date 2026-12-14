@@ -13,6 +13,7 @@ use std::time::Duration;
 use fake_github::Fake;
 use fast_artifact::{Context, Lines, Tuning};
 use ghartifact::{RestRetry, Retry, TwirpRetry};
+use releases::Behaviour;
 
 /// The clock every test runs at: 2026-12-13T12:00:00.000Z.
 pub const NOW_MS: i64 = 1_797_163_200_000;
@@ -64,6 +65,12 @@ pub struct Job {
     pub dir: PathBuf,
     pub workspace: PathBuf,
     pub output: PathBuf,
+    /// How long a request may go without a byte moving: the stock stall timeout unless a test
+    /// makes it short.
+    pub silence: Duration,
+    /// The first wait of a failed service call, and with two attempts the longest the waits
+    /// of one call add up to: short unless a test needs it longer.
+    pub twirp_base: Duration,
 }
 
 impl Job {
@@ -74,7 +81,7 @@ impl Job {
         fs::create_dir_all(dir.join("home")).unwrap();
         let output = dir.join("output");
         fs::write(&output, "").unwrap();
-        Self { fake: Fake::start(), dir, workspace, output }
+        Self { fake: Fake::start(), dir, workspace, output, silence: ghartifact::STALL_TIMEOUT, twirp_base: Duration::from_millis(1) }
     }
 
     /// The runner's variables, and `inputs` as `INPUT_<NAME>`.
@@ -102,16 +109,29 @@ impl Job {
     /// Runs `command` with `env` from the workspace, its lines caught. No line may hold a
     /// signed URL's signature.
     pub fn run(&self, command: fn(&Context), env: &BTreeMap<String, String>) -> Ran {
+        self.run_as(command, env, Behaviour::NEWEST)
+    }
+
+    /// [`Job::run`] as the release `behaviour` names.
+    pub fn run_as(&self, command: fn(&Context), env: &BTreeMap<String, String>, behaviour: Behaviour) -> Ran {
         let caught = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&caught);
         let lines = Arc::new(Lines::new(move |line| into.lock().unwrap().push(line.to_owned())));
         let tuning = Tuning {
-            twirp: TwirpRetry { attempts: 2, base: Duration::from_millis(1), multiplier: 1.5, max_total: Duration::from_secs(1) },
+            twirp: TwirpRetry {
+                attempts: 2,
+                base: self.twirp_base,
+                multiplier: 1.5,
+                max_total: Duration::from_secs(1).max(self.twirp_base),
+                retry_after: behaviour.waits_by_retry_after(),
+            },
             storage: Retry { tries: 2, delay: Duration::ZERO, max_delay: Duration::ZERO },
             rest: RestRetry { retries: 1, unit: Duration::ZERO },
             block_size: 1 << 20,
+            silence: self.silence,
         };
-        let cx = Context { env, cwd: self.workspace.to_string_lossy().into_owned(), lines: Arc::clone(&lines), now_ms: now, tuning };
+        let cwd = self.workspace.to_string_lossy().into_owned();
+        let cx = Context { env, cwd, lines: Arc::clone(&lines), now_ms: now, tuning, behaviour };
         command(&cx);
         let lines = caught.lock().unwrap().clone();
         for line in &lines {

@@ -92,8 +92,18 @@ pub struct Inner {
     /// How connections are paced; read when a connection opens and at each body.
     pub network: Network,
     pub calls: Vec<Call>,
-    /// The next this many service calls answer 503.
+    /// The next this many service calls answer 503, or 429 with [`Inner::retry_after`].
     pub fail_calls: u32,
+    /// When set, a failed service call answers 429 with this `Retry-After`, in seconds.
+    pub retry_after: Option<u64>,
+    /// `CreateArtifact` answers that the account's artifact storage is full.
+    pub storage_full: bool,
+    /// `GetSignedArtifactURL` of an artifact of one of these names answers that it is not found.
+    pub unsigned: HashSet<String>,
+    /// `ListArtifacts` leaves out the artifact of each name here for that many more answers
+    /// that would list it, as a listing lagging behind `FinalizeArtifact` does;
+    /// `GetSignedArtifactURL` signs it all the while.
+    pub unlisted: HashMap<String, u32>,
     /// Answer service calls with camelCase field names.
     pub camel: bool,
     pub artifacts: Vec<Stored>,
@@ -104,6 +114,8 @@ pub struct Inner {
     pub block_delay: Duration,
     /// Block indexes whose next upload is held until the fake is dropped.
     pub stall_block: HashSet<u64>,
+    /// Every block upload and range read is held, until the fake is dropped.
+    pub stall_every: bool,
     /// Block uploads held so now.
     pub stalled_blocks: usize,
     /// Block uploads are held while this is set.
@@ -403,8 +415,10 @@ fn serve(state: &State, base: &str, stream: TcpStream) {
             404 => "Not Found",
             409 => "Conflict",
             416 => "Range Not Satisfiable",
+            429 => "Too Many Requests",
             500 => "Internal Server Error",
-            _ => "Service Unavailable",
+            503 => "Service Unavailable",
+            status => unreachable!("the fake answers no status {status}"),
         };
         let body = answer.body.bytes();
         let mut head = format!("HTTP/1.1 {} {reason}\r\nContent-Length: {}\r\n", answer.status, body.len());
@@ -483,7 +497,14 @@ fn twirp(state: &State, base: &str, method: &str, request: &Request) -> Answer {
     state.changed.notify_all();
     if inner.fail_calls > 0 {
         inner.fail_calls -= 1;
+        if let Some(seconds) = inner.retry_after {
+            return Answer::new(429, json!({"code": "resource_exhausted", "msg": "slow down"}).to_string())
+                .header("Retry-After", seconds.to_string());
+        }
         return Answer::new(503, json!({"code": "unavailable", "msg": "try later"}).to_string());
+    }
+    if inner.storage_full && method == "CreateArtifact" {
+        return Answer::new(403, json!({"code": "permission_denied", "msg": "insufficient usage to create artifact"}).to_string());
     }
     let text = |key: &str| body[key].as_str().unwrap_or_default().to_owned();
     let name = text("name");
@@ -515,10 +536,21 @@ fn twirp(state: &State, base: &str, method: &str, request: &Request) -> Answer {
         "ListArtifacts" => {
             let name_filter = body["name_filter"].as_str();
             let id_filter = body["id_filter"].as_str().map(|id| id.parse::<u64>().expect("a numeric id filter"));
-            let listed: Vec<Value> = inner
+            let matched: Vec<Stored> = inner
                 .artifacts
                 .iter()
                 .filter(|a| name_filter.is_none_or(|n| a.name == n) && id_filter.is_none_or(|id| a.id == id))
+                .cloned()
+                .collect();
+            let unlisted = &mut inner.unlisted;
+            let shown = matched.into_iter().filter(|a| match unlisted.get_mut(&a.name) {
+                Some(left) if *left > 0 => {
+                    *left -= 1;
+                    false
+                }
+                _ => true,
+            });
+            let listed: Vec<Value> = shown
                 .map(|a| {
                     json!({
                         "workflow_run_backend_id": a.run, "workflow_job_run_backend_id": a.job,
@@ -528,6 +560,15 @@ fn twirp(state: &State, base: &str, method: &str, request: &Request) -> Answer {
                 })
                 .collect();
             json!({"artifacts": listed})
+        }
+        "GetSignedArtifactURL"
+            if inner.unsigned.contains(&name)
+                || !inner
+                    .artifacts
+                    .iter()
+                    .any(|a| a.name == name && a.run == body["workflow_run_backend_id"].as_str().unwrap_or_default()) =>
+        {
+            return Answer::new(404, json!({"code": "not_found", "msg": "artifact not found"}).to_string());
         }
         "GetSignedArtifactURL" => json!({"signed_url": signed(&mut inner, base, &name)}),
         "DeleteArtifact" => {
@@ -630,7 +671,7 @@ fn put_block(state: &State, name: &str, request: &Request) -> Answer {
     while inner.gate_closed && !inner.released && Instant::now() < deadline {
         inner = state.changed.wait_timeout(inner, HANG).unwrap_or_else(PoisonError::into_inner).0;
     }
-    if inner.stall_block.remove(&index) {
+    if inner.stall_block.remove(&index) || inner.stall_every {
         inner.stalled_blocks += 1;
         state.changed.notify_all();
         while !inner.released && Instant::now() < deadline {
@@ -704,7 +745,7 @@ fn get_blob(state: &State, name: &str, request: &Request) -> Answer {
     if first >= total {
         return Answer::new(416, "<Error><Code>InvalidRange</Code></Error>").header("Content-Range", format!("bytes */{total}"));
     }
-    if inner.stall.remove(&first) {
+    if inner.stall.remove(&first) || inner.stall_every {
         inner.stalled += 1;
         state.changed.notify_all();
         let deadline = Instant::now() + HANG;

@@ -3,8 +3,9 @@
 //! environment a runner gives a JavaScript action ([`Job`]), against a fake of GitHub's artifact
 //! side.
 //!
-//! Tests take both actions from [`ready`], which says why and gives `None` when `node` is not
-//! installed or GitHub cannot be reached.
+//! Every release fast-artifact behaves as is pinned ([`UPLOADS`], [`DOWNLOADS`]), each the same
+//! release and commit as in the `releases` crate's table. Tests take the actions from [`ready`],
+//! which panics when `node` is not installed or GitHub cannot be reached.
 
 mod action;
 mod fetch;
@@ -29,14 +30,36 @@ pub struct Pinned {
     pub commit: &'static str,
 }
 
+/// `actions/upload-artifact`, the newest release of each major from v4, oldest first.
+pub const UPLOADS: [Pinned; 4] = [
+    Pinned { repo: "upload-artifact", tag: "v4.6.2", commit: "ea165f8d65b6e75b540449e92b4886f43607fa02" },
+    Pinned { repo: "upload-artifact", tag: "v5.0.0", commit: "330a01c490aca151604b8cf639adc76d48f6c5d4" },
+    Pinned { repo: "upload-artifact", tag: "v6.0.0", commit: "b7c566a772e6b6bfb58ed0dc250532a479d7789f" },
+    Pinned { repo: "upload-artifact", tag: "v7.0.2", commit: "cf430e030ddbb5b0abf93d22962f4752f3646cd9" },
+];
+
+/// `actions/download-artifact`, the newest release of each major from v4, oldest first.
+pub const DOWNLOADS: [Pinned; 5] = [
+    Pinned { repo: "download-artifact", tag: "v4.3.0", commit: "d3f86a106a0bac45b974a628896c90dbdf5c8093" },
+    Pinned { repo: "download-artifact", tag: "v5.0.0", commit: "634f93cb2916e3fdff6788551b99b062d0335ce0" },
+    Pinned { repo: "download-artifact", tag: "v6.0.0", commit: "018cc2cf5baa6db3ef3c5f8a56943fffe632ef53" },
+    Pinned { repo: "download-artifact", tag: "v7.0.0", commit: "37930b1c2abaa49bbe596cd826c3c89aef350131" },
+    Pinned { repo: "download-artifact", tag: "v8.0.2", commit: "9000827ccba6bdab643e8b6fd33ac0654aef8333" },
+];
+
 /// `actions/upload-artifact`, the newest release.
-pub const UPLOAD: Pinned = Pinned { repo: "upload-artifact", tag: "v7.0.2", commit: "cf430e030ddbb5b0abf93d22962f4752f3646cd9" };
+pub const UPLOAD: Pinned = UPLOADS[UPLOADS.len() - 1];
 
 /// `actions/download-artifact`, the newest release.
-pub const DOWNLOAD: Pinned = Pinned { repo: "download-artifact", tag: "v8.0.2", commit: "9000827ccba6bdab643e8b6fd33ac0654aef8333" };
+pub const DOWNLOAD: Pinned = DOWNLOADS[DOWNLOADS.len() - 1];
 
-/// Every pinned action.
-pub const PINNED: [Pinned; 2] = [UPLOAD, DOWNLOAD];
+/// The newest release of each action, which fast-artifact follows when it is named no release.
+pub const NEWEST: [Pinned; 2] = [UPLOAD, DOWNLOAD];
+
+/// Every pinned release: the uploads, then the downloads.
+pub fn pinned() -> impl Iterator<Item = &'static Pinned> {
+    UPLOADS.iter().chain(DOWNLOADS.iter())
+}
 
 /// Where GitHub serves a tag's tarball.
 pub const CODELOAD: &str = "https://codeload.github.com";
@@ -131,6 +154,15 @@ pub enum Error {
     /// `node` could not be started.
     #[error("starting node failed")]
     Node(#[source] std::io::Error),
+    /// A program run as a step could not be started.
+    #[error("starting {program} failed")]
+    Program {
+        /// The program.
+        program: PathBuf,
+        /// Why.
+        #[source]
+        source: std::io::Error,
+    },
     /// The step's outputs file is not in the runner's format.
     #[error("the outputs file {0} is not in the runner's format")]
     Outputs(PathBuf),
@@ -149,6 +181,26 @@ pub enum Error {
     /// The fake holds no blob of this name after an upload.
     #[error("the fake holds no blob {0}")]
     NoBlob(String),
+    /// A pin is not in the `releases` crate's table.
+    #[error("actions/{repo}@{tag} {commit} is not in the releases table")]
+    Unlisted {
+        /// The repository.
+        repo: &'static str,
+        /// The tag.
+        tag: &'static str,
+        /// The commit.
+        commit: &'static str,
+    },
+}
+
+impl Pinned {
+    /// The release the `releases` crate lists for this pin, or [`Error::Unlisted`].
+    pub fn release(&self) -> Result<&'static releases::Release, Error> {
+        releases::RELEASES
+            .iter()
+            .find(|release| release.action.repo() == self.repo && release.tag() == self.tag && release.commit == self.commit)
+            .ok_or(Error::Unlisted { repo: self.repo, tag: self.tag, commit: self.commit })
+    }
 }
 
 /// Where fetched actions are kept: `stock-actions` in the workspace's target directory, or in
@@ -165,19 +217,43 @@ pub fn node_version() -> Option<String> {
     Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
 }
 
-/// Both pinned actions, ready to run.
+/// A pinned release, fetched and ready to run.
+#[derive(Clone, Debug)]
+pub struct Fetched {
+    /// The release.
+    pub release: &'static releases::Release,
+    /// The action as fetched.
+    pub action: Action,
+}
+
+/// Every pinned release, ready to run.
 #[derive(Clone, Debug)]
 pub struct Stock {
-    /// [`UPLOAD`].
+    /// [`UPLOAD`], the newest upload.
     pub upload: Action,
-    /// [`DOWNLOAD`].
+    /// [`DOWNLOAD`], the newest download.
     pub download: Action,
+    /// Every upload of [`UPLOADS`], in its order.
+    pub uploads: Vec<Fetched>,
+    /// Every download of [`DOWNLOADS`], in its order.
+    pub downloads: Vec<Fetched>,
 }
 
 impl Stock {
-    /// Both pinned actions from [`CODELOAD`], fetched into `store` unless already there.
+    /// Every pinned release from [`CODELOAD`], fetched into `store` unless already there, each
+    /// found in the `releases` crate's table.
     pub fn fetch(store: &Path) -> Result<Self, Error> {
-        Ok(Self { upload: fetch(&UPLOAD, CODELOAD, store)?, download: fetch(&DOWNLOAD, CODELOAD, store)? })
+        let fetched = |pins: &[Pinned]| -> Result<Vec<Fetched>, Error> {
+            pins.iter()
+                .map(|pin| {
+                    let release = pin.release()?;
+                    Ok(Fetched { release, action: fetch(pin, CODELOAD, store)? })
+                })
+                .collect()
+        };
+        let (uploads, downloads) = (fetched(&UPLOADS)?, fetched(&DOWNLOADS)?);
+        let newest = |all: &[Fetched]| all.last().map(|fetched| fetched.action.clone()).expect("a pinned release of each action");
+        Ok(Self { upload: newest(&uploads), download: newest(&downloads), uploads, downloads })
     }
 
     /// The zip the stock upload makes of `dir`, hidden files included, read back from a fresh
@@ -202,7 +278,7 @@ impl Stock {
     }
 }
 
-/// Both pinned actions in [`store`], for tests.
+/// Every pinned release in [`store`], for tests.
 ///
 /// # Panics
 ///
@@ -214,4 +290,20 @@ pub fn ready() -> &'static Stock {
         assert!(node_version().is_some(), "`node` is not installed; the tests run the stock actions with it");
         Stock::fetch(&store()).unwrap_or_else(|error| panic!("fetching the stock actions from GitHub failed: {error:?}"))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_pins_are_the_releases_table_each_once() {
+        let mut listed: Vec<&'static releases::Release> = pinned().map(|pin| pin.release().unwrap()).collect();
+        assert_eq!(listed.len(), releases::RELEASES.len());
+        listed.dedup();
+        assert_eq!(listed, releases::RELEASES.iter().collect::<Vec<_>>(), "the same releases, in the same order");
+        let other = Pinned { repo: "upload-artifact", tag: "v4.6.2", commit: "0000000000000000000000000000000000000000" };
+        assert!(matches!(other.release(), Err(Error::Unlisted { .. })));
+        assert_eq!(NEWEST.map(|pin| pin.tag), ["v7.0.2", "v8.0.2"]);
+    }
 }

@@ -247,3 +247,128 @@ fn a_blob_read_that_keeps_failing_fails_without_its_signature() {
     assert!(last.starts_with(&start), "{last}");
     assert!(Path::new(&job.path("out")).exists(), "the directory is made before the read");
 }
+
+/// The silence the stall cases give a request, short so they stay fast.
+const SILENCE: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// The longest a stall case may take: past the silence and its retries, short of the fake's
+/// own hold.
+const STALL_CASE_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+#[test]
+fn a_first_range_read_that_never_answers_is_read_again_once_silent() {
+    let mut job = Job::new("stalled-range");
+    job.silence = SILENCE;
+    place(&job, "logs");
+    job.fake.set(|s| {
+        s.stall.insert(0);
+    });
+    let start = std::time::Instant::now();
+    let ran = job.run(download::run, &job.env(&[("name", "logs"), ("path", "out")]));
+    let took = start.elapsed();
+    assert!(!ran.failed, "{:#?}", ran.lines);
+    assert!(took >= SILENCE && took < STALL_CASE_LIMIT, "{took:?}");
+    assert_eq!(tree(&job.workspace.join("out")), expected(&[("logs.txt", b"logs")]));
+    assert_eq!(job.fake.inner().ranges.iter().filter(|range| **range == (0, 0)).count(), 2, "the bytes=0-0 read, again");
+}
+
+#[test]
+fn a_download_whose_every_request_stalls_fails_with_a_line_and_does_not_hang() {
+    let mut job = Job::new("stalled-download");
+    job.silence = SILENCE;
+    place(&job, "logs");
+    job.fake.set(|s| s.stall_every = true);
+    let start = std::time::Instant::now();
+    let ran = job.run(download::run, &job.env(&[("name", "logs"), ("path", "out")]));
+    assert!(start.elapsed() < STALL_CASE_LIMIT, "{:?}", start.elapsed());
+    assert!(ran.failed);
+    let last = ran.lines.last().unwrap();
+    assert!(
+        last.starts_with("::error::Unable to download artifact(s): Unable to download and extract artifact: reading the size of ")
+            && last.contains("timeout"),
+        "{last}"
+    );
+}
+
+/// The stock text of a name the run does not hold, as the error line starts.
+const NOT_FOUND: &str = "::error::Unable to download artifact(s): Artifact not found for name: ";
+
+/// The service calls of `job` of `method`.
+fn calls_of(job: &Job, method: &str) -> Vec<serde_json::Value> {
+    job.fake.inner().calls.iter().filter(|call| call.method == method).map(|call| call.body.clone()).collect()
+}
+
+/// How long the service retry rules let a lagging listing be asked again in the lagging cases.
+const LISTING_BOUND: std::time::Duration = std::time::Duration::from_millis(300);
+
+/// Listings that leave out an artifact just finalized, in the stale-listing case.
+const STALE_LISTINGS: u32 = 3;
+
+#[test]
+fn a_name_finalized_just_before_and_not_listed_yet_is_listed_again_and_downloaded() {
+    let mut job = Job::new("stale-listing");
+    job.twirp_base = std::time::Duration::from_secs(5);
+    place(&job, "fresh");
+    job.fake.set(|s| {
+        s.unlisted.insert("fresh".to_owned(), STALE_LISTINGS);
+    });
+    let ran = job.run(download::run, &job.env(&[("name", "fresh"), ("path", "out")]));
+    assert!(!ran.failed, "{:#?}", ran.lines);
+    assert_eq!(tree(&job.workspace.join("out")), expected(&[("fresh.txt", b"fresh")]));
+    let lists = calls_of(&job, "ListArtifacts").len();
+    assert_eq!(lists, usize::try_from(STALE_LISTINGS).unwrap() + 1, "listed again until listed, and no more");
+    assert_eq!(calls_of(&job, "GetSignedArtifactURL").len(), 2, "one to learn it exists, one to download it");
+    assert!(!ran.lines.iter().any(|line| line.starts_with("::warning::") || line.starts_with("::error::")), "{:#?}", ran.lines);
+}
+
+#[test]
+fn a_name_the_run_does_not_hold_fails_at_once_with_the_stock_text() {
+    let mut job = Job::new("absent-name");
+    job.twirp_base = std::time::Duration::from_secs(5);
+    place(&job, "other");
+    let start = std::time::Instant::now();
+    let ran = job.run(download::run, &job.env(&[("name", "absent"), ("path", "out")]));
+    assert!(start.elapsed() < LISTING_BOUND, "{:?}", start.elapsed());
+    assert!(ran.failed);
+    let error = ran.lines.iter().find(|line| line.starts_with("::error::")).unwrap();
+    assert!(error.starts_with(&format!("{NOT_FOUND}absent%0A")), "{error}");
+    assert_eq!(calls_of(&job, "ListArtifacts").len(), 1, "no listing again");
+    assert_eq!(calls_of(&job, "GetSignedArtifactURL").len(), 1, "one ask, answered not_found");
+}
+
+#[test]
+fn a_listing_that_never_shows_a_signed_artifact_ends_at_the_bound_with_the_stock_text() {
+    let mut job = Job::new("never-listed");
+    job.twirp_base = LISTING_BOUND;
+    place(&job, "lagging");
+    job.fake.set(|s| {
+        s.unlisted.insert("lagging".to_owned(), u32::MAX);
+    });
+    let start = std::time::Instant::now();
+    let ran = job.run(download::run, &job.env(&[("name", "lagging"), ("path", "out")]));
+    let took = start.elapsed();
+    assert!(took >= LISTING_BOUND && took < LISTING_BOUND * 10, "{took:?}");
+    assert!(ran.failed);
+    let error = ran.lines.iter().find(|line| line.starts_with("::error::")).unwrap();
+    assert!(error.starts_with(&format!("{NOT_FOUND}lagging%0A")), "{error}");
+    assert!(calls_of(&job, "ListArtifacts").len() > 2, "listed again, back to back, until the bound");
+    assert!(!job.workspace.join("out").exists());
+}
+
+#[test]
+fn a_download_lists_no_artifact_by_id_and_signs_each_as_listed() {
+    let job = Job::new("no-id-listing");
+    for name in ["x", "y"] {
+        place(&job, name);
+    }
+    for inputs in [&[("name", "x"), ("path", "a")][..], &[("pattern", "*"), ("path", "b")], &[("artifact-ids", "1,2"), ("path", "c")]] {
+        let ran = job.run(download::run, &job.env(inputs));
+        assert!(!ran.failed, "{inputs:?}: {:#?}", ran.lines);
+    }
+    let lists = calls_of(&job, "ListArtifacts");
+    assert!(lists.iter().all(|body| body.get("id_filter").is_none()), "{lists:#?}");
+    assert_eq!(lists.len(), 3, "one listing a download");
+    let signed: Vec<String> = calls_of(&job, "GetSignedArtifactURL").iter().map(|body| body["name"].as_str().unwrap().to_owned()).collect();
+    assert_eq!(signed.len(), 5, "x; x and y; x and y");
+    assert_eq!(tree(&job.workspace.join("a")), expected(&[("x.txt", b"x")]));
+}

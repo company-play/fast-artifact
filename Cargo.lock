@@ -272,6 +272,8 @@ dependencies = [
  "ghartifact",
  "inputs",
  "pack",
+ "releases",
+ "serde_json",
  "sha2",
  "stock",
  "thiserror",
@@ -403,6 +405,7 @@ dependencies = [
  "fake-github",
  "pack",
  "pardeflate",
+ "releases",
  "serde_json",
  "stock",
  "thiserror",
@@ -607,6 +610,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "releases"
+version = "1.0.0"
+
+[[package]]
 name = "ring"
 version = "0.17.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -772,6 +779,7 @@ dependencies = [
  "base64 0.22.1",
  "fake-github",
  "flate2",
+ "releases",
  "tar",
  "thiserror",
  "ureq",
