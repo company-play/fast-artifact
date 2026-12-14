@@ -1,6 +1,6 @@
 # Against GitHub, on `play-4vcpu`
 
-One job of `.github/workflows/e2e.yml` on a 4-CPU Play Compute runner (Ubuntu 24.04.5 LTS, Linux 7.3.7, 4 CPUs): fast-artifact's released actions,
+One job of `.github/workflows/e2e.yml` on a 4-CPU Zipline runner (Ubuntu 24.04.5 LTS, Linux 7.3.7, 4 CPUs): fast-artifact's released actions,
 the stock actions at the releases the workflow names, defaults on both sides, one step at a time.
 A step's time is from a mark before it to the mark after it, each mark a step that only writes
 the clock; two marks with no step between them were 0.01 s apart. Every download was
