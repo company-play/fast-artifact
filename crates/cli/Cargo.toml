@@ -1,0 +1,28 @@
+[package]
+name = "fast-artifact"
+description = "Faster uploads and downloads of GitHub Actions artifacts"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[lib]
+name = "fast_artifact"
+path = "src/lib.rs"
+
+[[bin]]
+name = "fast-artifact"
+path = "src/main.rs"
+
+[dependencies]
+ghartifact = { path = "../ghartifact" }
+inputs = { path = "../inputs" }
+pack = { path = "../pack" }
+unpack = { path = "../unpack" }
+zipfmt = { path = "../zipfmt" }
+thiserror.workspace = true
+
+[dev-dependencies]
+fake-github = { path = "../fake-github" }
+stock = { path = "../stock" }
+sha2.workspace = true

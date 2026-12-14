@@ -1,0 +1,191 @@
+--- a/lib/deflate_compress.c	2026-12-13 12:39:55
++++ b/lib/deflate_compress.c	2026-12-13 12:39:55
+@@ -531,6 +531,12 @@
+ 	/* The compression level with which this compressor was created */
+ 	unsigned compression_level;
+ 
++	/*
++	 * fast-artifact: true while compressing a chunk that is not the last
++	 * of its stream, so that no block is marked final.
++	 */
++	bool not_last;
++
+ 	/* Anything of this size or less we won't bother trying to compress. */
+ 	size_t max_passthrough_size;
+ 
+@@ -1886,6 +1892,8 @@
+ 	u32 best_cost;
+ 	struct deflate_codes *codes;
+ 	unsigned sym;
++	/* fast-artifact: the BFINAL bit written; never set in a chunk that is not the last. */
++	const bool bfinal_bit = is_final_block && !c->not_last;
+ 
+ 	ASSERT(block_length >= MIN_BLOCK_LENGTH ||
+ 	       (is_final_block && block_length > 0));
+@@ -1980,7 +1988,7 @@
+ 			size_t len = UINT16_MAX;
+ 
+ 			if (in_end - in_next <= UINT16_MAX) {
+-				bfinal = is_final_block;
++				bfinal = bfinal_bit;
+ 				len = in_end - in_next;
+ 			}
+ 			/* It was already checked that there is enough space. */
+@@ -2012,7 +2020,7 @@
+ 	if (best_cost == static_cost) {
+ 		/* Static Huffman block */
+ 		codes = &c->static_codes;
+-		ADD_BITS(is_final_block, 1);
++		ADD_BITS(bfinal_bit, 1);
+ 		ADD_BITS(DEFLATE_BLOCKTYPE_STATIC_HUFFMAN, 2);
+ 		FLUSH_BITS();
+ 	} else {
+@@ -2025,7 +2033,7 @@
+ 
+ 		codes = &c->codes;
+ 		STATIC_ASSERT(CAN_BUFFER(1 + 2 + 5 + 5 + 4 + 3));
+-		ADD_BITS(is_final_block, 1);
++		ADD_BITS(bfinal_bit, 1);
+ 		ADD_BITS(DEFLATE_BLOCKTYPE_DYNAMIC_HUFFMAN, 2);
+ 		ADD_BITS(c->o.precode.num_litlen_syms - 257, 5);
+ 		ADD_BITS(c->o.precode.num_offset_syms - 1, 5);
+@@ -2590,7 +2598,7 @@
+  */
+ static size_t
+ deflate_compress_none(const u8 *in, size_t in_nbytes,
+-		      u8 *out, size_t out_nbytes_avail)
++		      u8 *out, size_t out_nbytes_avail, bool not_last)
+ {
+ 	const u8 *in_next = in;
+ 	const u8 *in_end;
+@@ -2607,7 +2615,8 @@
+ 		if (out_nbytes_avail < 5)
+ 			return 0;
+ 		/* BFINAL and BTYPE */
+-		*out_next++ = 1 | (DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1);
++		*out_next++ = (not_last ? 0 : 1) |
++			      (DEFLATE_BLOCKTYPE_UNCOMPRESSED << 1);
+ 		/* LEN and NLEN */
+ 		put_unaligned_le32(0xFFFF0000, out_next);
+ 		return 5;
+@@ -2619,7 +2628,7 @@
+ 		size_t len = UINT16_MAX;
+ 
+ 		if (in_end - in_next <= UINT16_MAX) {
+-			bfinal = 1;
++			bfinal = not_last ? 0 : 1;
+ 			len = in_end - in_next;
+ 		}
+ 		if (out_end - out_next < 5 + len)
+@@ -4335,10 +4344,10 @@
+ 	return libdeflate_alloc_compressor_ex(compression_level, &defaults);
+ }
+ 
+-LIBDEFLATEAPI size_t
+-libdeflate_deflate_compress(struct libdeflate_compressor *c,
+-			    const void *in, size_t in_nbytes,
+-			    void *out, size_t out_nbytes_avail)
++static size_t
++deflate_compress_common(struct libdeflate_compressor *c,
++			const void *in, size_t in_nbytes,
++			void *out, size_t out_nbytes_avail, bool not_last)
+ {
+ 	struct deflate_output_bitstream os;
+ 
+@@ -4365,7 +4374,7 @@
+ 	 */
+ 	if (unlikely(in_nbytes <= c->max_passthrough_size))
+ 		return deflate_compress_none(in, in_nbytes,
+-					     out, out_nbytes_avail);
++					     out, out_nbytes_avail, not_last);
+ 
+ 	/* Initialize the output bitstream structure. */
+ 	os.bitbuf = 0;
+@@ -4375,13 +4384,35 @@
+ 	os.overflow = false;
+ 
+ 	/* Call the actual compression function. */
++	c->not_last = not_last;
+ 	(*c->impl)(c, in, in_nbytes, &os);
++	c->not_last = false;
+ 
+ 	/* Return 0 if the output buffer is too small. */
+ 	if (os.overflow)
+ 		return 0;
+ 
+ 	/*
++	 * fast-artifact: a chunk that is not the last must end on a byte
++	 * boundary for the next chunk to follow it.  When bits are pending,
++	 * end it with an empty non-final uncompressed block: three zero header
++	 * bits, zero padding to the byte, then LEN 0 and NLEN 0xFFFF.
++	 */
++	if (not_last && os.bitcount) {
++		unsigned nbits = os.bitcount + 3;
++
++		ASSERT(os.bitcount <= 7);
++		if (os.end - os.next < 6)
++			return 0;
++		*os.next++ = (u8)os.bitbuf;
++		if (nbits > 8)
++			*os.next++ = (u8)(os.bitbuf >> 8);
++		put_unaligned_le32(0xFFFF0000, os.next);
++		os.next += 4;
++		return os.next - (u8 *)out;
++	}
++
++	/*
+ 	 * Write the final byte if needed.  This can't overflow the output
+ 	 * buffer because deflate_flush_block() would have set the overflow flag
+ 	 * if there wasn't enough space remaining for the full final block.
+@@ -4396,6 +4427,26 @@
+ 	return os.next - (u8 *)out;
+ }
+ 
++LIBDEFLATEAPI size_t
++libdeflate_deflate_compress(struct libdeflate_compressor *c,
++			    const void *in, size_t in_nbytes,
++			    void *out, size_t out_nbytes_avail)
++{
++	return deflate_compress_common(c, in, in_nbytes, out, out_nbytes_avail,
++				       false);
++}
++
++/* fast-artifact: see libdeflate.h. */
++LIBDEFLATEAPI size_t
++libdeflate_deflate_compress_chunk(struct libdeflate_compressor *c,
++				  const void *in, size_t in_nbytes,
++				  void *out, size_t out_nbytes_avail,
++				  int is_last)
++{
++	return deflate_compress_common(c, in, in_nbytes, out, out_nbytes_avail,
++				       !is_last);
++}
++
+ LIBDEFLATEAPI void
+ libdeflate_free_compressor(struct libdeflate_compressor *c)
+ {
+--- a/libdeflate.h	2026-12-13 12:39:55
++++ b/libdeflate.h	2026-12-13 12:39:55
+@@ -89,6 +89,22 @@
+ libdeflate_deflate_compress(struct libdeflate_compressor *compressor,
+ 			    const void *in, size_t in_nbytes,
+ 			    void *out, size_t out_nbytes_avail);
++
++/*
++ * fast-artifact addition.  Like libdeflate_deflate_compress(), but for one
++ * chunk of a DEFLATE stream that is compressed in independent chunks.  When
++ * 'is_last' is zero, no block of the output is marked final and the output
++ * ends on a byte boundary, so the output of the next chunk can follow it
++ * directly.  The outputs of all chunks of a stream, joined in order, are one
++ * valid DEFLATE stream when exactly the last one is compressed with a nonzero
++ * 'is_last'.  A chunk that is not the last needs up to 6 bytes more than
++ * libdeflate_deflate_compress_bound() returns for it.
++ */
++LIBDEFLATEAPI size_t
++libdeflate_deflate_compress_chunk(struct libdeflate_compressor *compressor,
++				  const void *in, size_t in_nbytes,
++				  void *out, size_t out_nbytes_avail,
++				  int is_last);
+ 
+ /*
+  * libdeflate_deflate_compress_bound() returns a worst-case upper bound on the

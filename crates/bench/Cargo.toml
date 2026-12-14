@@ -1,0 +1,28 @@
+[package]
+name = "bench"
+description = "The benchmark: the stock artifact actions against fast-artifact, uploads, downloads and packing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[[bin]]
+name = "fast-artifact-bench"
+path = "src/main.rs"
+
+[dependencies]
+fake-github = { path = "../fake-github" }
+fast-artifact = { path = "../cli" }
+inputs = { path = "../inputs" }
+pack = { path = "../pack" }
+stock = { path = "../stock" }
+nix = { version = "0.31", default-features = false, features = ["hostname", "resource"] }
+serde.workspace = true
+serde_json.workspace = true
+tar.workspace = true
+thiserror.workspace = true
+ureq.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true

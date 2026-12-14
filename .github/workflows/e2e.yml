@@ -1,0 +1,111 @@
+# Uploads and downloads three artifacts with the stock actions and with the released fast-artifact
+# actions (company-play/upload-artifact, company-play/download-artifact) in one job, against GitHub
+# itself: a Playwright report with a test log, a `docker save` of Node's image and
+# bat's `target/release`. Every upload and download is a step of its own, one at a time; each side
+# downloads its own artifact and the other's, and every download must give its source back.
+# The step times are the comparison. GitHub keeps them to the second, so the job takes its own:
+# a `mark` step before each measured step and after the last writes the clock, and a step's time
+# is from its mark to the next. The last step rewrites the published numbers and chart from them
+# (bench/README.md), which the run keeps as its `results` artifact.
+# Started by hand: `gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runner"`.
+name: e2e
+on:
+  workflow_dispatch:
+    inputs:
+      runner:
+        description: The runner label to run on
+        default: ubuntu-latest
+      runner-words:
+        description: The runner in words, for the chart's note
+        default: a GitHub-hosted runner
+permissions:
+  actions: write
+  contents: read
+jobs:
+  e2e:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 30
+    env:
+      INPUTS: diagnostics,docker-image,rust-target
+    steps:
+      - uses: actions/checkout@v4
+      - name: build
+        run: |
+          set -euo pipefail
+          docker info --format 'docker {{.ServerVersion}}, {{.Driver}}'
+          command -v cargo >/dev/null || { curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q; echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"; }
+          export PATH="$HOME/.cargo/bin:$PATH"
+          cargo build --release -q -p bench
+          nproc
+      - name: inputs
+        run: target/release/fast-artifact-bench inputs --work bench-work --only "$INPUTS"
+
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks nothing' }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload diagnostics"' }
+      - { name: "stock upload diagnostics", uses: actions/upload-artifact@v7, with: { name: "stock-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload diagnostics"' }
+      - { name: "ours upload diagnostics", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-diagnostics", path: "bench-work/inputs/diagnostics", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload docker-image"' }
+      - { name: "stock upload docker-image", uses: actions/upload-artifact@v7, with: { name: "stock-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload docker-image"' }
+      - { name: "ours upload docker-image", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-docker-image", path: "bench-work/inputs/docker-image", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock upload rust-target"' }
+      - { name: "stock upload rust-target", uses: actions/upload-artifact@v7, with: { name: "stock-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours upload rust-target"' }
+      - { name: "ours upload rust-target", uses: company-play/upload-artifact@v1.0.0, with: { name: "ours-rust-target", path: "bench-work/inputs/rust-target", include-hidden-files: true } }
+
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock diagnostics"' }
+      - { name: "stock download of stock diagnostics", uses: actions/download-artifact@v8, with: { name: "stock-diagnostics", path: "out/ss/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours diagnostics"' }
+      - { name: "ours download of ours diagnostics", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-diagnostics", path: "out/oo/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock diagnostics"' }
+      - { name: "ours download of stock diagnostics", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-diagnostics", path: "out/os/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours diagnostics"' }
+      - { name: "stock download of ours diagnostics", uses: actions/download-artifact@v8, with: { name: "ours-diagnostics", path: "out/so/diagnostics" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock docker-image"' }
+      - { name: "stock download of stock docker-image", uses: actions/download-artifact@v8, with: { name: "stock-docker-image", path: "out/ss/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours docker-image"' }
+      - { name: "ours download of ours docker-image", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-docker-image", path: "out/oo/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock docker-image"' }
+      - { name: "ours download of stock docker-image", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-docker-image", path: "out/os/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours docker-image"' }
+      - { name: "stock download of ours docker-image", uses: actions/download-artifact@v8, with: { name: "ours-docker-image", path: "out/so/docker-image" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of stock rust-target"' }
+      - { name: "stock download of stock rust-target", uses: actions/download-artifact@v8, with: { name: "stock-rust-target", path: "out/ss/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of ours rust-target"' }
+      - { name: "ours download of ours rust-target", uses: company-play/download-artifact@v1.0.0, with: { name: "ours-rust-target", path: "out/oo/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "ours download of stock rust-target"' }
+      - { name: "ours download of stock rust-target", uses: company-play/download-artifact@v1.0.0, with: { name: "stock-rust-target", path: "out/os/rust-target" } }
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks "stock download of ours rust-target"' }
+      - { name: "stock download of ours rust-target", uses: actions/download-artifact@v8, with: { name: "ours-rust-target", path: "out/so/rust-target" } }
+
+      - { name: mark, run: 'target/release/fast-artifact-bench mark bench-work/marks end' }
+      - name: every pairing gives the source back
+        run: |
+          set -euo pipefail
+          target/release/fast-artifact-bench compare bench-work/inputs/diagnostics out/ss/diagnostics out/oo/diagnostics out/os/diagnostics out/so/diagnostics
+          target/release/fast-artifact-bench compare bench-work/inputs/docker-image out/ss/docker-image out/oo/docker-image out/os/docker-image out/so/docker-image
+          target/release/fast-artifact-bench compare bench-work/inputs/rust-target out/ss/rust-target out/oo/rust-target out/os/rust-target out/so/rust-target
+      - name: results
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUNNER_LABEL: ${{ inputs.runner }}
+          RUNNER_WORDS: ${{ inputs.runner-words }}
+        run: target/release/fast-artifact-bench github --work bench-work --only "$INPUTS" --machine "$RUNNER_LABEL" --runner "$RUNNER_WORDS"
+      - name: keep the results
+        uses: company-play/upload-artifact@v1.0.0
+        with:
+          name: results
+          path: |
+            README.md
+            bench/README.md
+            bench/results/
+            docs/bench-light.svg
+            docs/bench-dark.svg
+      - name: delete the measured artifacts
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/artifacts" --jq '.artifacts[] | select(.name | test("^(stock|ours)-")) | .id' |
+            while read -r id; do gh api -X DELETE "repos/$GITHUB_REPOSITORY/actions/artifacts/$id"; done

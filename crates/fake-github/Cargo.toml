@@ -1,0 +1,13 @@
+[package]
+name = "fake-github"
+description = "An in-process fake of the artifact service, blob storage and the artifact REST calls, for tests and the benchmark"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+base64.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
