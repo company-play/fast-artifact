@@ -109,11 +109,7 @@ impl Job {
     /// Runs `command` with `env` from the workspace, its lines caught. No line may hold a
     /// signed URL's signature.
     pub fn run(&self, command: fn(&Context), env: &BTreeMap<String, String>) -> Ran {
-        self.run_as(command, env, Behaviour::NEWEST)
-    }
-
-    /// [`Job::run`] as the release `behaviour` names.
-    pub fn run_as(&self, command: fn(&Context), env: &BTreeMap<String, String>, behaviour: Behaviour) -> Ran {
+        let behaviour = Behaviour::NEWEST;
         let caught = Arc::new(Mutex::new(Vec::new()));
         let into = Arc::clone(&caught);
         let lines = Arc::new(Lines::new(move |line| into.lock().unwrap().push(line.to_owned())));

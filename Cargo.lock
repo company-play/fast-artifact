@@ -269,6 +269,7 @@ dependencies = [
 name = "fast-artifact"
 version = "1.0.0"
 dependencies = [
+ "bench",
  "fake-github",
  "ghartifact",
  "inputs",

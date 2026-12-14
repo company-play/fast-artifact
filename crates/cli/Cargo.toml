@@ -24,6 +24,7 @@ zipfmt = { path = "../zipfmt" }
 thiserror.workspace = true
 
 [dev-dependencies]
+bench = { path = "../bench" }
 fake-github = { path = "../fake-github" }
 stock = { path = "../stock" }
 serde_json.workspace = true
