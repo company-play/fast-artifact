@@ -227,13 +227,14 @@ const RAW: &str = "https://raw.githubusercontent.com/company-play/fast-artifact/
 /// The README of `release`'s action: the chart with `chart` as its text, then the title and the
 /// line to change, which names the major's tag.
 fn readme(release: &Release, chart: &str) -> String {
+    let step = release.action.command();
     let name = release.action.repo();
     let (tag, ours, major) = (release.tag(), release.ours_tag(), release.major_tag());
     let source = format!("https://github.com/{OWNER}/fast-artifact");
     format!(
         "<a href=\"{source}/blob/main/bench/README.md#numbers\">\n  <picture>\n    \
-         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/bench-dark.svg\">\n    \
-         <img src=\"{RAW}/docs/bench-light.svg\" alt=\"{chart}\" width=\"900\">\n  </picture>\n</a>\n\n\
+         <source media=\"(prefers-color-scheme: dark)\" srcset=\"{RAW}/docs/bench-{step}-dark.svg\">\n    \
+         <img src=\"{RAW}/docs/bench-{step}-light.svg\" alt=\"{chart}\" width=\"900\">\n  </picture>\n</a>\n\n\
          # {name} {major}\n\n\
          A drop-in replacement for `actions/{name}@{major}`, several times faster: the same inputs, the\n\
          same outputs, and an ordinary zip that the stock actions, `gh run download` and the browser read.\n\n\
@@ -243,7 +244,7 @@ fn readme(release: &Release, chart: &str) -> String {
          It is a release of [fast-artifact]({source}): the\n\
          action's definition, the file that starts it, and its binaries for Linux and macOS, x64 and\n\
          arm64. The source, the benchmark and its numbers are there.\n\n\
-         Built by [Play Compute](https://compute.play.fast): GitHub Actions runners you switch to by\n\
+         Built by [Zipline](https://compute.play.fast): GitHub Actions runners you switch to by\n\
          changing `runs-on`, billed per millisecond.\n"
     )
 }
@@ -258,8 +259,8 @@ pub fn release(repo: &Path, out: &Path, binaries: &[(String, PathBuf)]) -> Resul
     }
     let readme_file = repo.join("README.md");
     let main_readme = fs::read_to_string(&readme_file).map_err(io("reading", &readme_file))?;
-    let chart = github::read_chart_text(&main_readme)?;
     for release in &releases::RELEASES {
+        let chart = github::read_chart_text(&main_readme, &format!("bench-{}", release.action.command()))?;
         let ours_file = repo.join(release.action.command()).join("action.yml");
         let ours = fs::read_to_string(&ours_file).map_err(io("reading", &ours_file))?;
         let root = release_dir(out, release);
@@ -361,7 +362,7 @@ mod tests {
         named.sort();
         assert_eq!(directories, named, "the manifest lists every directory and no other");
         assert_eq!(listed.len(), releases::RELEASES.len());
-        let chart = github::read_chart_text(&fs::read_to_string(repo.join("README.md")).unwrap()).unwrap().to_owned();
+        let source_readme = fs::read_to_string(repo.join("README.md")).unwrap();
         for (release, listed) in releases::RELEASES.iter().zip(&listed) {
             let root = release_dir(&out, release);
             assert_eq!(root, out.join(&listed.directory));
@@ -400,12 +401,15 @@ mod tests {
             );
             assert!(readme.contains(&format!("This is {}, the {major} line", listed.tag)), "{readme}");
             assert!(readme.contains(&format!("`{}`", listed.stock)), "{readme}");
-            assert!(readme.contains(&format!("{RAW}/docs/bench-light.svg\" alt=\"{chart}\"")), "{readme}");
+            let step = release.action.command();
+            let chart = github::read_chart_text(&source_readme, &format!("bench-{step}")).unwrap();
+            assert!(readme.contains(&format!("{RAW}/docs/bench-{step}-dark.svg")));
+            assert!(readme.contains(&format!("{RAW}/docs/bench-{step}-light.svg\" alt=\"{chart}\"")), "{readme}");
             assert!(
                 readme.starts_with("<a href=\"https://github.com/company-play/fast-artifact/blob/main/bench/README.md#numbers\">"),
                 "{readme}"
             );
-            assert!(readme.is_ascii() && !readme.contains("play-compute-light.svg"), "{readme}");
+            assert!(readme.is_ascii() && readme.contains("Built by [Zipline]"), "{readme}");
         }
         fs::remove_dir_all(&out).unwrap();
         assert!(matches!(release(&repo, &out, &[]), Err(Error::Usage(_))));

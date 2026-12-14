@@ -131,7 +131,7 @@ at the end of this file, between the `bench:start` and `bench:end` comment lines
 ## Numbers
 
 Whole steps of one job of the [`e2e` workflow](../.github/workflows/e2e.yml) on a 4-CPU runner
-(Play Compute `play-4vcpu`, Ubuntu 24.04), against GitHub's artifact service:
+(Zipline `play-4vcpu`, Ubuntu 24.04), against GitHub's artifact service:
 `actions/upload-artifact@v7` and `actions/download-artifact@v8` next to the released
 `company-play/upload-artifact` and `company-play/download-artifact` at the release the workflow names, defaults on both sides, one step at a time, on three artifacts. GitHub records a step's
 time to the second, so the job takes its own: a step before each measured step, and one after the
@@ -165,9 +165,9 @@ gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runne
 The job builds the benchmark and the three inputs, runs every upload and download as a step of its
 own, one at a time, and compares every download with its source. Its last step,
 `fast-artifact-bench github`, reads the clock marks and, from GitHub, the artifacts' sizes, and
-rewrites the table above, `results/github-<label>.md`, and the README's chart
-(`docs/bench-light.svg`, `docs/bench-dark.svg`) with its text. The rewritten files are the run's
-`results` artifact and the table is on the run's page; the table, the results file and the chart
+rewrites the table above, `results/github-<label>.md`, and the README's charts
+(`docs/bench-*.svg`) with their alt text. The rewritten files are the run's
+`results` artifact and the table is on the run's page; the table, the results file and charts
 in this repository are that artifact's.
 
 <!-- bench:start -->

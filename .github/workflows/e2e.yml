@@ -5,7 +5,7 @@
 # downloads its own artifact and the other's, and every download must give its source back.
 # The step times are the comparison. GitHub keeps them to the second, so the job takes its own:
 # a `mark` step before each measured step and after the last writes the clock, and a step's time
-# is from its mark to the next. The last step rewrites the published numbers and chart from them
+# is from its mark to the next. The last step rewrites the published numbers and charts from them
 # (bench/README.md), which the run keeps as its `results` artifact.
 # Started by hand: `gh workflow run e2e.yml -f runner=<label> -f runner-words="a 4-CPU <whose> runner"`.
 name: e2e
@@ -16,7 +16,7 @@ on:
         description: The runner label to run on
         default: ubuntu-latest
       runner-words:
-        description: The runner in words, for the chart's note
+        description: The runner in words, for the charts' descriptions
         default: a GitHub-hosted runner
 permissions:
   actions: write
@@ -100,8 +100,7 @@ jobs:
             README.md
             bench/README.md
             bench/results/
-            docs/bench-light.svg
-            docs/bench-dark.svg
+            docs/bench-*.svg
       - name: delete the measured artifacts
         if: always()
         env:
