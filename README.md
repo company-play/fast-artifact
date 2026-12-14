@@ -32,8 +32,8 @@ times faster, slightly smaller artifacts, and still an ordinary zip that the sto
       path: dist/
 ```
 
-Change the owner and keep the major (upload `v4` to `v7`, download `v4` to `v8`): each behaves
-as the newest stock release of that major, with the same inputs and outputs.
+Keep the major version you already use: `@v4` stays `@v4`, with the same behaviour, inputs and
+outputs.
 
 [Numbers and method](bench/README.md) | [Compatibility](docs/compatibility.md) | [How it works](docs/how-it-works.md)
 
